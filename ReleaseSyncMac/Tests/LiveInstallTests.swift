@@ -18,7 +18,7 @@ final class LiveInstallTests: XCTestCase {
         print("LIVE: \(release.tag) \(asset.name) \(asset.size) bytes digest=\(asset.digest ?? "none")")
         let installer = MacInstaller(paths: InstallPaths(applications: applications, backups: root.appendingPathComponent("Backups"), downloads: root.appendingPathComponent("Downloads")),
                                      store: InstallStore(url: root.appendingPathComponent("installs.json")))
-        installer.applyQuarantine = false
+        installer.settings = { InstallerSettings(markDownloaded: false) }
         let request = MacInstaller.Request(key: "github:rxhanson/rectangle", repo: "Rectangle", displayName: nil, tag: release.tag, asset: asset, siblings: release.assets, unattended: true)
         let result = try await installer.install(request, progress: { _ in }, confirm: { _ in false })
         let record = try XCTUnwrap(result.record)

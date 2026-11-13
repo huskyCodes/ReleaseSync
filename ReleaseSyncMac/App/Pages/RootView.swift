@@ -41,9 +41,10 @@ struct RootView: View {
         }
         .background(escapeToClose)
         .task {
+            model.load()
             await model.loadCachedReleases()
             await install.load(releases: model.releases)
-            await model.refresh()
+            await model.sync()
             await model.checkForUpdates(manual: false)
             await install.reconcile(releases: model.releases)
             scheduler.start()
@@ -70,7 +71,7 @@ struct PageHost: View {
             case .library, .tryLater:
                 if model.phase == .loaded {
                     if page == .library { LibraryPage() } else { TryLaterPage() }
-                } else { StatusView() }
+                } else { VStack(spacing: 14) { ProgressView(); Text("Opening your library…").font(.dim).foregroundStyle(Theme.dim) }.frame(maxWidth: .infinity, maxHeight: .infinity) }
             case .discover: DiscoverPage()
             case .updates: UpdatesPage()
             case .scan: ScanPage()
@@ -211,15 +212,16 @@ func checkNow(_ model: LibraryModel, _ toasts: Toasts) async {
     else { toasts.show(summary.checked == 1 ? "Checked 1 app" : "Checked \(summary.checked) apps", .success) }
 }
 
-/// Checks the library for changes and says how it went.
+/// Syncs with the person's other devices if that is turned on, and says if it didn't work. (With syncing off, nothing happens.)
 @MainActor
 func syncNow(_ model: LibraryModel, _ toasts: Toasts, quiet: Bool = false) async {
-    let had = model.doc != nil
-    await model.refresh()
-    switch model.phase {
-    case .loaded: if had && !quiet { toasts.show("Your library is up to date", .success) }
-    case .failed(let message): toasts.show(message, .error)
-    default: break
+    await model.sync()
+    switch model.syncState {
+    case .idle: if !quiet { toasts.show("Your library is up to date on all your devices", .success) }
+    case .failed(let message), .keychainBlocked(let message): toasts.show(message, .error)
+    case .needsToken: toasts.show("Syncing needs your GitHub token. Add it in Settings.", .warn)
+    case .needsPassphrase: toasts.show("Your synced library is locked. Enter its passphrase in Settings.", .warn)
+    case .off, .syncing: break
     }
 }
 
@@ -272,64 +274,6 @@ struct ComingPage: View {
     }
 }
 
-struct StatusView: View {
-    @Environment(LibraryModel.self) private var model
-    @Environment(Navigator.self) private var nav
-    @Environment(ViewPrefs.self) private var prefs
-    @Environment(Toasts.self) private var toasts
-
-    /// Starts an empty library in a new private Gist (the person pressed the button, so changes are allowed from now on).
-    private func startLibrary() async {
-        prefs.allowLibraryChanges = true
-        if let problem = await model.startNewLibrary() { toasts.show(problem, .error) } else { toasts.show("Your library is ready. Add your first app from the bar at the top.", .success) }
-    }
-
-    var body: some View {
-        switch model.phase {
-        case .loading, .loaded:
-            VStack(spacing: 14) { ProgressView(); Text("Checking your library…").font(.dim).foregroundStyle(Theme.dim) }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .needsToken:
-            EmptyMessage(symbol: "key", title: "Connect your library", message: "Add the GitHub token you use to sync ReleaseSync on your other devices. It stays in your Mac's Keychain and is only sent to GitHub.", brand: true) {
-                Button { nav.show(.settings) } label: { Label("Add your token", systemImage: "key") }
-                    .buttonStyle(PrimaryButtonStyle(height: 40))
-            }
-        case .needsPassphrase(let wrong):
-            EmptyMessage(symbol: "lock", title: wrong ? "That passphrase didn't work" : "Your library is locked",
-                         message: wrong ? "Check it and try again. It has to be the passphrase you set up on your other device." : "Enter the passphrase you set up on your other device.", brand: true) {
-                Button { nav.show(.settings) } label: { Label("Enter your passphrase", systemImage: "lock") }
-                    .buttonStyle(PrimaryButtonStyle(height: 40))
-            }
-        case .noLibrary:
-            EmptyMessage(symbol: "tray", title: "No library found", message: "Your GitHub account doesn't have a ReleaseSync library yet. Start one here, or turn on sync in ReleaseSync on your other device first and check again.", brand: true) {
-                HStack {
-                    Button { Task { await startLibrary() } } label: { Label("Start a new library", systemImage: "plus.circle") }
-                        .buttonStyle(PrimaryButtonStyle(height: 40))
-                    Button { Task { await model.refresh() } } label: { Label("Check again", systemImage: "arrow.clockwise") }
-                        .buttonStyle(OutlineButtonStyle(height: 40))
-                }
-            }
-        case .keychainBlocked(let message):
-            EmptyMessage(symbol: "lock.trianglebadge.exclamationmark", title: "ReleaseSync can't use your saved details", message: message) {
-                HStack {
-                    Button("Try again") { Task { await model.refresh() } }.buttonStyle(PrimaryButtonStyle(height: 40))
-                    Button("Open Keychain Access") { NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Keychain Access.app")) }.buttonStyle(OutlineButtonStyle(height: 40))
-                }
-            }
-        case .failed(let message):
-            EmptyMessage(symbol: "exclamationmark.triangle", title: "Couldn't open your library", message: message) {
-                HStack {
-                    Button("Try again") { Task { await model.refresh() } }.buttonStyle(PrimaryButtonStyle(height: 40))
-                    Button("Settings") { nav.show(.settings) }.buttonStyle(OutlineButtonStyle(height: 40))
-                }
-            }
-        }
-    }
-}
-
-
-
-/// How many requests GitHub will still answer this hour (the Windows app has the same card). Checking is polite, so it rarely moves.
 struct RateCard: View {
     @Environment(LibraryModel.self) private var model
     @Environment(Navigator.self) private var nav

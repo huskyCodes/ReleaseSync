@@ -21,10 +21,6 @@ final class AddModel {
         case preview(Preview)
         case results(query: String, [RepoInfo])
         case failed(String)
-        /// Changes to the library are switched off; asks the person before turning them on.
-        case needsPermission
-        /// The account has no library yet; asks before starting one (a new private Gist).
-        case needsNewLibrary
     }
 
     private(set) var stage = Stage.closed
@@ -33,15 +29,13 @@ final class AddModel {
     private let install: InstallModel
     private let toasts: Toasts
     private let log: ActivityLog
-    private let allowChanges: () -> Void
-    private var pending: (() async -> Void)?
 
-    init(library: LibraryModel, install: InstallModel, toasts: Toasts, log: ActivityLog, allowChanges: @escaping () -> Void) {
-        self.library = library; self.install = install; self.toasts = toasts; self.log = log; self.allowChanges = allowChanges
+    init(library: LibraryModel, install: InstallModel, toasts: Toasts, log: ActivityLog) {
+        self.library = library; self.install = install; self.toasts = toasts; self.log = log
     }
 
     var isOpen: Bool { stage != .closed }
-    func close() { stage = .closed; pending = nil }
+    func close() { stage = .closed }
 
     // MARK: looking up
 
@@ -205,41 +199,11 @@ final class AddModel {
 
     // MARK: asking before the first change
 
+    /// Runs `work`. (Changes to the library are saved on this Mac straight away; no account or setup is needed.)
     private func withPermission(_ work: @escaping () async -> Void) async {
-        switch library.phase {
-        case .loaded: break
-        case .noLibrary: pending = work; stage = .needsNewLibrary; return
-        case .needsToken: say("Add your GitHub token in Settings first, so there's a library to save to.")
-        case .needsPassphrase: say("Enter your library's passphrase in Settings first.")
-        case .loading: say("Your library is still loading. Try again in a moment.")
-        case .keychainBlocked(let m), .failed(let m): say(m)
-        }
-        if library.phase != .loaded { return }
-        if library.editingAllowed() { await work(); return }
-        pending = work
-        stage = .needsPermission
+        if library.doc == nil { library.load() }
+        await work()
     }
 
     private func say(_ text: String) { stage = .closed; importStatus = text; toasts.show(text, .warn) }
-
-    /// The person said yes to "Start a library": this allows changes, makes the Gist, and carries on with what they were doing.
-    func startLibraryAndContinue() async {
-        allowChanges()
-        if let problem = await library.startNewLibrary() { say(problem); pending = nil; return }
-        log.add("Started a new library in your GitHub account", .success)
-        let work = pending
-        pending = nil
-        if case .needsNewLibrary = stage { stage = .closed }
-        await work?()
-    }
-
-    /// The person said yes to "Let this Mac change my library".
-    func allowChangesAndContinue() async {
-        allowChanges()
-        await library.refresh()          // lists this Mac as a device
-        let work = pending
-        pending = nil
-        if case .needsPermission = stage { stage = .closed }
-        await work?()
-    }
 }

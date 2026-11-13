@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import ReleaseSyncKit
 
 struct DownloadProgress: Sendable { var done: Int64; var total: Int64 }
 
@@ -8,6 +9,12 @@ struct DownloadProgress: Sendable { var done: Int64; var total: Int64 }
 protocol Downloading: Sendable {
     func download(_ url: URL, to destination: URL, expectedSize: Int64, progress: @escaping @Sendable (DownloadProgress) -> Void) async throws
     func text(_ url: URL, maxBytes: Int) async throws -> String
+    /// What VirusTotal says about a file with this fingerprint (only the fingerprint is sent, with the person's own key).
+    func virusTotal(sha256: String, key: String) async -> VirusTotalResult
+}
+
+extension Downloading {
+    func virusTotal(sha256: String, key: String) async -> VirusTotalResult { VirusTotalResult(note: "unavailable right now") }
 }
 
 struct DownloadError: Error, LocalizedError, Equatable {
@@ -55,6 +62,14 @@ final class HTTPSDownloader: NSObject, Downloading, URLSessionDownloadDelegate, 
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode), data.count <= maxBytes else { throw DownloadError(message: "No checksum file.") }
         return String(decoding: data, as: UTF8.self)
+    }
+
+    func virusTotal(sha256: String, key: String) async -> VirusTotalResult {
+        guard sha256.count == 64, sha256.allSatisfy(\.isHexDigit), let url = URL(string: "https://www.virustotal.com/api/v3/files/" + sha256.lowercased()) else { return VirusTotalResult(note: "unavailable right now") }
+        var request = URLRequest(url: url); request.timeoutInterval = 20
+        request.setValue(key, forHTTPHeaderField: "x-apikey")
+        guard let (data, response) = try? await session.data(for: request), let http = response as? HTTPURLResponse else { return VirusTotalResult(note: "unavailable right now") }
+        return VirusTotalResult.parse(status: http.statusCode, body: String(decoding: data.prefix(2_000_000), as: UTF8.self))
     }
 
     // MARK: delegate (called on the session's queue)

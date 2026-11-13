@@ -4,8 +4,12 @@ import Foundation
 /// Understands `.dmg`, `.pkg` and `.zip`; knows Apple silicon from Intel; and skips builds for other systems, source code and checksums.
 public enum MacAssets {
     public enum Arch: String, Sendable { case arm64, x64
+        /// The person's choice of build when they don't want the one that matches this Mac (nil: match this Mac). Set once from settings.
+        nonisolated(unsafe) public static var override: Arch?
+        /// The build to pick: the person's choice, else the Mac this is running on.
+        public static var current: Arch { override ?? hardware }
         /// The Mac this is running on.
-        public static var current: Arch {
+        public static var hardware: Arch {
             #if arch(arm64)
             return .arm64
             #else

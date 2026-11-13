@@ -1,0 +1,86 @@
+import Foundation
+import ReleaseSyncKit
+
+/// The library on this Mac: your apps, groups, notes and Try later list, kept in one file in Application Support. It is the library itself, not
+/// a cache: ReleaseSync works completely on its own, and syncing with other devices (when you turn it on) merges into this file.
+/// The file holds no secrets. A few recent copies are kept beside it so a damaged file can be repaired.
+final class LibraryStore: @unchecked Sendable {
+    let url: URL
+    private let fm = FileManager.default
+    private let lock = NSLock()
+    static let copiesKept = 10
+    static let copyEvery: TimeInterval = 12 * 3600
+
+    init(url: URL) { self.url = url }
+
+    static func standard() -> LibraryStore {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+        return LibraryStore(url: base.appendingPathComponent("ReleaseSync", isDirectory: true).appendingPathComponent("library.json"))
+    }
+
+    var folder: URL { url.deletingLastPathComponent() }
+    var copiesFolder: URL { folder.appendingPathComponent("Safety copies", isDirectory: true) }
+
+    /// The saved library, or nil when there isn't one yet. A damaged file is set aside and the newest good safety copy is used instead.
+    func load() -> SyncDoc? {
+        lock.lock(); defer { lock.unlock() }
+        guard let data = try? Data(contentsOf: url) else { return newestGoodCopy() }
+        if let text = String(data: data, encoding: .utf8), let doc = try? SyncDoc(text: text) { return doc }
+        let aside = url.appendingPathExtension("damaged")
+        try? fm.removeItem(at: aside)
+        try? fm.moveItem(at: url, to: aside)
+        return newestGoodCopy()
+    }
+
+    private func newestGoodCopy() -> SyncDoc? {
+        for copy in copies() {
+            if let text = try? String(contentsOf: copy.url, encoding: .utf8), let doc = try? SyncDoc(text: text) { return doc }
+        }
+        return nil
+    }
+
+    func save(_ doc: SyncDoc) throws {
+        lock.lock(); defer { lock.unlock() }
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(doc.text().utf8).write(to: url, options: .atomic)
+        copyIfDue(doc)
+    }
+
+    // MARK: safety copies
+
+    struct Copy: Identifiable, Equatable { let url: URL; let date: Date; var id: URL { url } }
+
+    func copies() -> [Copy] {
+        let items = (try? fm.contentsOfDirectory(at: copiesFolder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        return items.filter { $0.pathExtension == "json" }
+            .map { Copy(url: $0, date: (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
+            .sorted { $0.date > $1.date }
+    }
+
+    private func copyIfDue(_ doc: SyncDoc, force: Bool = false) {
+        let existing = copies()
+        if !force, let newest = existing.first, Date().timeIntervalSince(newest.date) < Self.copyEvery { return }
+        try? fm.createDirectory(at: copiesFolder, withIntermediateDirectories: true)
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let target = copiesFolder.appendingPathComponent("library-\(stamp).json")
+        try? Data(doc.text().utf8).write(to: target, options: .atomic)
+        for old in copies().dropFirst(Self.copiesKept) { try? fm.removeItem(at: old.url) }
+    }
+
+    /// Makes a copy now (before a big import, say).
+    func makeCopyNow(_ doc: SyncDoc) { lock.lock(); defer { lock.unlock() }; copyIfDue(doc, force: true) }
+
+    /// The library as it was in `copy`. (The caller saves what exists now first, so going back can be undone.)
+    func read(_ copy: Copy) -> SyncDoc? {
+        guard let text = try? String(contentsOf: copy.url, encoding: .utf8) else { return nil }
+        return try? SyncDoc(text: text)
+    }
+}
+
+/// How this library is kept in step with other devices. Off until the person sets it up.
+struct SyncConfig: Equatable, Sendable {
+    enum Mode: String, Sendable, CaseIterable { case off, gist, folder }
+    var mode = Mode.off
+    var folder: URL?
+    var gistId: String?
+}

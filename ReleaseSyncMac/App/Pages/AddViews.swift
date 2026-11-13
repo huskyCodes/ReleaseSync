@@ -14,10 +14,6 @@ struct AddSheet: View {
                 HStack(spacing: 12) { ProgressView().controlSize(.small); Text(text).font(.dim).foregroundStyle(Theme.dim) }.padding(.vertical, 30)
             case .failed(let message):
                 Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.warn).fixedSize(horizontal: false, vertical: true)
-            case .needsPermission:
-                permission
-            case .needsNewLibrary:
-                newLibrary
             case .results(let query, let found):
                 results(query, found)
             case .preview(let p):
@@ -26,32 +22,6 @@ struct AddSheet: View {
             if case .preview = add.stage {} else { HStack { Spacer(); Button("Close") { add.close() }.buttonStyle(OutlineButtonStyle()) } }
         }
         .padding(24).frame(width: 520)
-    }
-
-    private var permission: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Let this Mac change your library?").font(.h2).foregroundStyle(Theme.text)
-            Text("Adding an app saves it to your library, which is kept in your private GitHub Gist and shared with your other devices. This Mac will also show up in your list of devices. Your other devices keep working as they do now.")
-                .font(.dim).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Spacer()
-                Button("Not now") { add.close() }.buttonStyle(OutlineButtonStyle())
-                Button("Turn on and continue") { Task { await add.allowChangesAndContinue() } }.buttonStyle(PrimaryButtonStyle())
-            }
-        }
-    }
-
-    private var newLibrary: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Start your library?").font(.h2).foregroundStyle(Theme.text)
-            Text("Your GitHub account doesn't have a ReleaseSync library yet. This creates one: a private Gist in your account that holds your list of apps, which ReleaseSync on your other devices can use too. Nobody else can see it, and you can delete it on GitHub any time. This Mac will also show up in your list of devices.")
-                .font(.dim).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Spacer()
-                Button("Not now") { add.close() }.buttonStyle(OutlineButtonStyle())
-                Button("Start my library") { Task { await add.startLibraryAndContinue() } }.buttonStyle(PrimaryButtonStyle())
-            }
-        }
     }
 
     private func results(_ query: String, _ found: [RepoInfo]) -> some View {

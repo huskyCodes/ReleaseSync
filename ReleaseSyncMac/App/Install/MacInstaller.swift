@@ -44,6 +44,20 @@ struct InstallPaths: Sendable {
     }
 }
 
+/// What the person chose in Settings that changes how an install goes. Read at the start of each install.
+struct InstallerSettings: Sendable {
+    var applicationsFolder: URL?
+    var downloadsFolder: URL?
+    var keepDownloads = false
+    var markDownloaded = true
+    /// How many earlier versions of an app are kept when it is replaced.
+    var backupsKept = 2
+    /// Check the checksum and the signature. Off: the download is installed as it is.
+    var verify = true
+    /// The person's VirusTotal key, when they turned that check on.
+    var virusTotalKey: String?
+}
+
 struct InstallResult: Sendable {
     /// The app that was installed; nil when the install was handed to the person.
     var record: InstallRecord?
@@ -55,11 +69,16 @@ struct InstallResult: Sendable {
 /// Downloads a release file, checks it, and puts the app on this Mac. macOS's own tools do the work (hdiutil, ditto, codesign, spctl); nothing
 /// goes through a shell, nothing is installed before it has been checked, and the version being replaced is kept so it can be put back.
 final class MacInstaller: @unchecked Sendable {
-    let paths: InstallPaths
+    private(set) var paths: InstallPaths
+    private let basePaths: InstallPaths
     let store: InstallStore
     private let runner: ProcessRunning
     private let downloader: Downloading
-    private let keepBackups: Int
+    private var keepBackups: Int
+    /// Settings read at the start of each install.
+    var settings: @Sendable () async -> InstallerSettings = { InstallerSettings() }
+    private var verify = true
+    private var virusTotalKey: String?
     var keepDownloads = false
     /// How an app is thrown away (the Trash; tests use their own).
     var trash: @Sendable (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
@@ -69,7 +88,7 @@ final class MacInstaller: @unchecked Sendable {
 
     init(paths: InstallPaths = .standard(), store: InstallStore = InstallStore(url: InstallStore.defaultURL()), runner: ProcessRunning = ProcessRunner(),
          downloader: Downloading = HTTPSDownloader(), keepBackups: Int = 2) {
-        self.paths = paths; self.store = store; self.runner = runner; self.downloader = downloader; self.keepBackups = keepBackups
+        self.paths = paths; self.basePaths = paths; self.store = store; self.runner = runner; self.downloader = downloader; self.keepBackups = keepBackups
     }
 
     struct Request: Sendable {
@@ -93,6 +112,10 @@ final class MacInstaller: @unchecked Sendable {
 
     func install(_ r: Request, progress: @escaping @Sendable (InstallProgress) -> Void, confirm: @escaping @Sendable ([String]) async -> Bool) async throws -> InstallResult {
         guard let url = URL(string: r.asset.url) else { throw InstallError.failed("This download has no usable address.") }
+        let cfg = await settings()
+        paths = InstallPaths(applications: cfg.applicationsFolder ?? basePaths.applications, backups: basePaths.backups, downloads: cfg.downloadsFolder ?? basePaths.downloads)
+        keepBackups = cfg.backupsKept; keepDownloads = cfg.keepDownloads; verify = cfg.verify; virusTotalKey = cfg.virusTotalKey
+        applyQuarantine = cfg.markDownloaded
         let kind = MacAssets.kind(of: r.asset.name)
         guard kind != .unknown else { throw InstallError.failed("ReleaseSync can't install \(r.asset.name) on a Mac. It handles .dmg, .pkg and .zip files.") }
 
@@ -113,9 +136,9 @@ final class MacInstaller: @unchecked Sendable {
         catch { throw InstallError.failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription) }
         try Task.checkCancellation()
 
-        progress(InstallProgress(fraction: 0.82, text: "Checking the download…"))
+        progress(InstallProgress(fraction: 0.82, text: verify ? "Checking the download…" : "Preparing…"))
         let sha = try FileHash.sha256(of: file)
-        let matched = await checksumMatches(sha, asset: r.asset, siblings: r.siblings)
+        let matched = verify ? await checksumMatches(sha, asset: r.asset, siblings: r.siblings) : nil
         if matched == false { throw InstallError.blocked(Assessment(signature: .signed, gatekeeperAccepts: true, notarized: false, checksumMatched: false).verdictMessage ?? "The checksum doesn't match.") }
 
         switch kind {
@@ -256,7 +279,8 @@ final class MacInstaller: @unchecked Sendable {
         try Task.checkCancellation()
 
         progress(InstallProgress(fraction: 0.92, text: "Checking the app…"))
-        let assessment = try await assess(staged, checksumMatched: matched)
+        var assessment = verify ? try await assess(staged, checksumMatched: matched) : Assessment(signature: .signed, gatekeeperAccepts: true, notarized: false)
+        if let key = virusTotalKey, !key.isEmpty { assessment.virusTotal = await downloader.virusTotal(sha256: sha, key: key) }
         switch assessment.verdict(trustUnsigned: r.trustUnsigned) {
         case .blocked(let why): throw InstallError.blocked(why)
         case .confirm(let findings):

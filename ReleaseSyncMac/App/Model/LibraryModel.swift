@@ -2,38 +2,40 @@ import Foundation
 import Observation
 import ReleaseSyncKit
 
-/// What the app knows about the person's synced library, and how it got it. It only changes the sync file when the person has switched
-/// "Let this Mac change my library" on in Settings (off by default), and then only through `edit` and `syncThisDevice`.
+/// The library on this Mac, and the optional syncing of it with other devices. The library is a file on this Mac (`LibraryStore`): ReleaseSync
+/// works completely on its own, adding and changing apps needs no account, and syncing (a private Gist or a shared folder) only merges that
+/// file with the copy on your other devices when you have turned it on in Settings.
 @MainActor
 @Observable
 final class LibraryModel {
-    enum Phase: Equatable {
+    enum Phase: Equatable { case loading, loaded }
+
+    /// How syncing with other devices is going. `off` is the normal state of a new install.
+    enum SyncState: Equatable {
+        case off
+        case syncing
+        case idle
         case needsToken
-        /// The library is locked; `wrong` is true when a passphrase was tried and didn't open it.
+        /// The synced library is locked; `wrong` is true when a passphrase was tried and didn't open it.
         case needsPassphrase(wrong: Bool)
-        case loading
-        case loaded
-        /// The token works but there is no ReleaseSync library in the account yet.
-        case noLibrary
         case failed(String)
-        /// macOS wouldn't let this app use what it saved in the Keychain (the question was declined, or this build isn't trusted for the item).
+        /// macOS wouldn't let this app use what it saved in the Keychain.
         case keychainBlocked(String)
     }
 
-    /// Whether this Mac may change the library. The person decides, in Settings; it is off until they turn it on.
-    var editingAllowed: () -> Bool = { false }
-    /// How this Mac is listed among the person's devices.
+    /// Where and whether to sync, read when a sync starts (it comes from the person's settings).
+    var syncConfig: () -> SyncConfig = { SyncConfig() }
+    /// How this Mac is listed among the person's devices when syncing.
     var thisDevice = SyncDevice()
-    /// What the local-network link says about the other devices, by their id in the sync file (docs/LAN-PRESENCE.md). Held in memory only;
-    /// nothing fills it until the link exists, so lights are grey and no per-device lists are shown. Nothing here comes from the sync file.
+    /// What the local-network link says about the other devices, by their id in the sync file (docs/LAN-PRESENCE.md). In memory only; nothing
+    /// fills it until the link exists.
     var peers: [String: PeerState] = [:]
-    /// A change is being saved; further changes wait until it is done.
-    private(set) var isSaving = false
 
-    private(set) var phase: Phase = .needsToken
+    private(set) var phase: Phase = .loading
     private(set) var doc: SyncDoc?
-    private(set) var lastFetched: Date?
-    /// Showing made-up data (a debug launch option); nothing is fetched.
+    private(set) var syncState: SyncState = .off
+    private(set) var lastSynced: Date?
+    /// Showing made-up data (a debug launch option); nothing is saved or fetched.
     private(set) var isDemo = false
 
     // release data: what the sites say about each tracked app (latest version, notes, downloads), kept encrypted between runs
@@ -50,17 +52,28 @@ final class LibraryModel {
     private let releaseStore: ReleaseStore
     private var cacheLoaded = false
 
+    let store: LibraryStore
     private let secrets: SecretStore
-    /// What has been read from the Keychain this time the app is open ("nothing saved" is remembered too), so macOS is asked once per item, not on every sync.
+    /// What has been read from the Keychain this time the app is open ("nothing saved" is remembered too), so macOS asks once per item, not on every sync.
     private var cache: [String: String?] = [:]
-    private let makeTransport: @Sendable (String) -> SyncTransport
-    /// Counts refreshes, so the answer to an older one never overwrites a newer one.
-    private var generation = 0
+    private let makeTransport: @Sendable (SyncConfig, String?) -> SyncTransport?
+    private var syncTask: Task<Void, Never>?
+    private var syncAgain = false
 
-    init(secrets: SecretStore, makeTransport: @escaping @Sendable (String) -> SyncTransport = { GistTransport(token: $0) },
+    static func standardTransport(_ config: SyncConfig, _ token: String?) -> SyncTransport? {
+        switch config.mode {
+        case .off: return nil
+        case .gist: return token.map { GistTransport(token: $0, gistId: config.gistId) }
+        case .folder: return config.folder.map { FolderTransport(file: $0.appendingPathComponent("releasesync-library.json")) }
+        }
+    }
+
+    init(secrets: SecretStore, store: LibraryStore = .standard(),
+         makeTransport: @escaping @Sendable (SyncConfig, String?) -> SyncTransport? = LibraryModel.standardTransport,
          client: SourceClient = SourceClient(), blobs: BlobStore? = nil, meter: RateMeter? = nil) {
         self.meter = meter ?? RateMeter()
         self.secrets = secrets
+        self.store = store
         self.makeTransport = makeTransport
         self.client = client
         self.releaseStore = ReleaseStore(client: client, blobs: blobs)
@@ -71,24 +84,13 @@ final class LibraryModel {
         self.peers = peers
         self.meter = meter ?? RateMeter(RateStatus(limit: 5000, remaining: 4962))
         self.secrets = secrets
-        self.makeTransport = { _ in MemoryTransport() }
+        self.store = LibraryStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("ReleaseSyncDemo-\(UUID().uuidString)/library.json"))
+        self.makeTransport = { _, _ in nil }
         self.client = SourceClient()
         self.releaseStore = ReleaseStore(client: client)
         self.releases = releases
         self.doc = doc
         self.phase = .loaded
-        self.lastFetched = Date()
-        self.isDemo = true
-    }
-
-    /// A screen to look at without any account (`--status needsToken` and so on); nothing is fetched or read from the Keychain.
-    init(previewing phase: Phase, secrets: SecretStore, meter: RateMeter? = nil) {
-        self.meter = meter ?? RateMeter()
-        self.secrets = secrets
-        self.makeTransport = { _ in MemoryTransport() }
-        self.client = SourceClient()
-        self.releaseStore = ReleaseStore(client: client)
-        self.phase = phase
         self.isDemo = true
     }
 
@@ -99,118 +101,117 @@ final class LibraryModel {
     }
     var customGroups: [String] { doc?.customGroups ?? [] }
 
-    var isBusy: Bool { phase == .loading }
+    /// Syncing with other devices is working right now.
+    var isBusy: Bool { syncState == .syncing }
+    /// Changes are possible (not in the demo).
+    var canEdit: Bool { !isDemo && phase == .loaded }
 
-    /// Edits are possible: switched on, a library is showing, and nothing is being saved right now.
-    var canEdit: Bool { !isDemo && phase == .loaded && !isSaving && editingAllowed() }
+    // MARK: the library on this Mac
 
-    /// Fetches the library from the person's private Gist. If called again while a fetch is running, the newest call wins.
-    func refresh() async {
-        guard !isDemo, !isSaving else { return }
-        generation += 1
-        let mine = generation
-        do {
-            guard let token = try await secret(SecretTarget.gitHubToken), !token.isEmpty else {
-                guard mine == generation else { return }
-                doc = nil; phase = .needsToken
-                return
-            }
-            await client.setToken(token)
-            phase = .loading
-            // the passphrase is looked up only when the library turns out to be locked: most people never get that second question from macOS
-            var passphrase = cache[SecretTarget.syncPassphrase] ?? nil
-            var outcome = await attempt(token: token, passphrase: passphrase)
-            if case .failure(let error as SyncError) = outcome, error.kind == .passphrase, cache[SecretTarget.syncPassphrase] == nil {
-                passphrase = try await secret(SecretTarget.syncPassphrase)
-                if let p = passphrase, !p.isEmpty { outcome = await attempt(token: token, passphrase: p) }
-            }
-            guard mine == generation else { return }
-
-            switch outcome {
-            case .success(let result):
-                lastFetched = Date()
-                if let fetched = result.doc { doc = fetched; phase = .loaded } else { doc = nil; phase = .noLibrary }
-                if let message = await registerThisDeviceIfNeeded() { phase = .loaded; saveProblem = message }
-            case .failure(let error as SyncError) where error.kind == .passphrase:
-                doc = nil
-                phase = .needsPassphrase(wrong: !(passphrase ?? "").isEmpty)
-            case .failure(let error):
-                doc = nil
-                phase = .failed(error.localizedDescription)
-            }
-        } catch {
-            guard mine == generation else { return }
-            doc = nil
-            if let keychain = error as? KeychainError, keychain.isAccessDenied { phase = .keychainBlocked(keychain.localizedDescription) }
-            else { phase = .failed(error.localizedDescription) }
-        }
+    /// Opens the library saved on this Mac (an empty one the first time).
+    func load() {
+        guard !isDemo, doc == nil else { return }
+        doc = store.load() ?? SyncDoc()
+        phase = .loaded
+        syncState = syncConfig().mode == .off ? .off : .idle
     }
 
-    // MARK: changing the library
-
-    /// Why the last save didn't work (nil when it did), in plain words.
-    private(set) var saveProblem: String?
-
-    /// Applies a change to the library and saves it. The change shows at once; if saving fails the library goes back to how it was.
-    /// Returns a plain-words problem, or nil. `change` returns whether it did anything (nothing is saved when it didn't).
+    /// Applies a change and keeps it on this Mac at once; with syncing on, the other devices get it a few seconds later.
+    /// Returns a problem in plain words, or nil. `change` says whether it did anything (nothing is saved when it didn't).
     @discardableResult
     func edit(_ change: (inout SyncDoc, Timestamp) -> Bool) async -> String? {
-        guard canEdit, let before = doc else { return "Changes on this Mac are switched off in Settings." }
+        if isDemo { return "This is a demo, so nothing is saved." }
+        if doc == nil { load() }
+        guard let before = doc else { return "Your library isn't ready yet." }
         var after = before
         guard change(&after, .now()) else { return nil }
+        do { try store.save(after) } catch { return "Couldn't save your library: \(error.localizedDescription)" }
         doc = after
-        return await save(after, revertingTo: before)
-    }
-
-    /// Lists this Mac among the person's devices (and keeps its "last seen" fresh) when that is due. A round that has nothing to write writes nothing.
-    private func registerThisDeviceIfNeeded() async -> String? {
-        guard canEdit, let current = doc else { return nil }
-        let now = Timestamp.now()
-        if let me = current.devices[thisDevice.id], now.ticks - me.lastSeen.ticks <= SyncService.heartbeat, me.name == thisDevice.name, me.appVersion == thisDevice.appVersion { return nil }
-        return await save(current, revertingTo: nil)
-    }
-
-    /// The account has no ReleaseSync library yet: start an empty one, saved to a new private Gist. (Returns a problem in plain words, or nil.)
-    func startNewLibrary() async -> String? {
-        guard !isDemo, phase == .noLibrary else { return phase == .loaded ? nil : "There's nothing to start a library from yet. Add your GitHub token in Settings first." }
-        let fresh = SyncDoc()
-        doc = fresh; phase = .loaded
-        if let problem = await save(fresh, revertingTo: nil) { doc = nil; phase = .noLibrary; return problem }
+        scheduleSync()
         return nil
     }
 
-    private func save(_ local: SyncDoc, revertingTo before: SyncDoc?) async -> String? {
-        isSaving = true
-        defer { isSaving = false }
-        generation += 1
+    /// Puts an earlier copy of the library back (the caller keeps a copy of what exists now first).
+    func replaceLibrary(with restored: SyncDoc) {
+        guard !isDemo else { return }
+        doc = restored
+        try? store.save(restored)
+        scheduleSync()
+    }
+
+    // MARK: syncing with other devices (optional)
+
+    private func scheduleSync() {
+        guard syncConfig().mode != .off, !isDemo else { return }
+        syncTask?.cancel()
+        syncTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            if !Task.isCancelled { await self?.sync() }
+        }
+    }
+
+    /// Merges this Mac's library with the synced copy, both ways. Does nothing unless syncing is on.
+    func sync() async {
+        guard !isDemo else { return }
+        if doc == nil { load() }
+        let config = syncConfig()
+        guard config.mode != .off else { syncState = .off; return }
+        if syncState == .syncing { syncAgain = true; return }
+        guard let sent = doc else { return }
+        syncState = .syncing
+        defer { if syncAgain { syncAgain = false; Task { await self.sync() } } }
         do {
-            guard let token = try await secret(SecretTarget.gitHubToken), !token.isEmpty else { throw SyncError(.general, "Add your GitHub token in Settings first.") }
-            var passphrase = cache[SecretTarget.syncPassphrase] ?? nil
-            let me = thisDevice
-            func round(_ pass: String?) async -> Result<SyncResult, Error> {
-                do { return .success(try await SyncService.run(transport: makeTransport(token), local: local, passphrase: pass, device: me, now: .now())) }
-                catch { return .failure(error) }
+            var token: String?
+            if config.mode == .gist {
+                guard let t = try await secret(SecretTarget.gitHubToken), !t.isEmpty else { syncState = .needsToken; return }
+                token = t
+                await client.setToken(t)
             }
-            var outcome = await round(passphrase)
+            guard let transport = makeTransport(config, token) else { syncState = .failed(config.mode == .folder ? "Choose a folder to sync through (Settings, Data)." : "Add your GitHub token in Settings first."); return }
+            // the passphrase is looked up only when the synced library turns out to be locked: most people never get that second question from macOS
+            var passphrase = cache[SecretTarget.syncPassphrase] ?? nil
+            var outcome = await attempt(transport, passphrase, sent)
             if case .failure(let error as SyncError) = outcome, error.kind == .passphrase, cache[SecretTarget.syncPassphrase] == nil {
                 passphrase = try await secret(SecretTarget.syncPassphrase)
-                if let p = passphrase, !p.isEmpty { outcome = await round(p) }
+                if let p = passphrase, !p.isEmpty { outcome = await attempt(transport, p, sent) }
             }
             switch outcome {
             case .success(let result):
-                doc = result.doc; lastFetched = Date(); saveProblem = nil
-                return nil
+                // anything changed on this Mac while the round ran is merged back in rather than lost
+                let current = doc ?? sent
+                let merged = current == sent ? result.doc : SyncMerger.merge(result.doc, current, now: .now())
+                doc = merged
+                try? store.save(merged)
+                lastSynced = Date()
+                syncState = .idle
+                if current != sent { scheduleSync() }
+            case .failure(let error as SyncError) where error.kind == .passphrase:
+                syncState = .needsPassphrase(wrong: !(passphrase ?? "").isEmpty)
             case .failure(let error):
-                if let before { doc = before }
-                saveProblem = error.localizedDescription
-                return saveProblem
+                syncState = .failed(error.localizedDescription)
             }
         } catch {
-            if let before { doc = before }
-            saveProblem = error.localizedDescription
-            return saveProblem
+            if let keychain = error as? KeychainError, keychain.isAccessDenied { syncState = .keychainBlocked(keychain.localizedDescription) }
+            else { syncState = .failed(error.localizedDescription) }
         }
     }
+
+    /// The old name for syncing, still used by the Check button.
+    func refresh() async { await sync() }
+
+    private func attempt(_ transport: SyncTransport, _ passphrase: String?, _ local: SyncDoc) async -> Result<SyncResult, Error> {
+        do { return .success(try await SyncService.run(transport: transport, local: local, passphrase: passphrase, device: thisDevice, now: .now())) }
+        catch { return .failure(error) }
+    }
+
+    /// Forgets what was saved about the apps' releases, so the next check fetches everything again.
+    func clearUpdateCache() async {
+        await releaseStore.forget()
+        releases = [:]
+    }
+
+    /// How many apps are checked at the same time (from Settings).
+    var checkConcurrency: () -> Int = { 4 }
 
     // MARK: release data
 
@@ -238,18 +239,13 @@ final class LibraryModel {
         isChecking = true
         checkProgress = (0, targets.count)
         defer { isChecking = false; checkProgress = nil }
-        let summary = await releaseStore.check(targets, manual: manual) { [weak self] done, total in
+        let summary = await releaseStore.check(targets, manual: manual, concurrency: checkConcurrency()) { [weak self] done, total in
             Task { @MainActor in self?.checkProgress = (done, total) }
         }
         releases = await releaseStore.all()
         await meter.update(from: client)
         lastCheck = Date()
         return summary
-    }
-
-    private func attempt(token: String, passphrase: String?) async -> Result<(doc: SyncDoc?, locked: Bool), Error> {
-        do { return .success(try await SyncService.fetch(transport: makeTransport(token), passphrase: passphrase)) }
-        catch { return .failure(error) }
     }
 
     // MARK: secrets (never read on the main thread: macOS may make the app wait while it asks permission)

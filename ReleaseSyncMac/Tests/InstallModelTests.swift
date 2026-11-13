@@ -92,7 +92,7 @@ final class InstallModelTests: XCTestCase {
         try? fm.createDirectory(at: applications, withIntermediateDirectories: true)
         let installer = MacInstaller(paths: InstallPaths(applications: applications, backups: root.appendingPathComponent("Backups"), downloads: root.appendingPathComponent("Downloads")),
                                      store: InstallStore(url: root.appendingPathComponent("installs.json")), downloader: LocalDownloader())
-        installer.applyQuarantine = false
+        installer.settings = { InstallerSettings(markDownloaded: false) }
         return (InstallModel(installer: installer, log: log, toasts: Toasts()), log)
     }
 

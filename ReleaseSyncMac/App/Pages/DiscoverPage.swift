@@ -43,7 +43,7 @@ struct DiscoverPage: View {
 
     // MARK: header
 
-    private var hasToken: Bool { model.meter.status.limit > 60 || model.phase == .loaded }
+    private var hasToken: Bool { model.meter.status.limit > 60 }
 
     private var header: some View {
         HStack(alignment: .top, spacing: 14) {

@@ -1,5 +1,35 @@
 import Foundation
 
+/// What VirusTotal says about a file (only its fingerprint is ever sent, never the file).
+public struct VirusTotalResult: Equatable, Sendable {
+    public var malicious = 0, suspicious = 0, total = 0
+    /// Plain words when there is nothing to count ("never seen before", "your key was rejected"…).
+    public var note: String?
+    public init(malicious: Int = 0, suspicious: Int = 0, total: Int = 0, note: String? = nil) { self.malicious = malicious; self.suspicious = suspicious; self.total = total; self.note = note }
+
+    /// Any engine flagging the file counts.
+    public var flagged: Bool { malicious + suspicious > 0 }
+
+    /// Reads VirusTotal's answer for a file's hash (`GET /api/v3/files/<sha256>`): the status code and the JSON body.
+    public static func parse(status: Int, body: String) -> VirusTotalResult {
+        switch status {
+        case 404: return VirusTotalResult(note: "never seen before (that's common for new releases)")
+        case 401, 403: return VirusTotalResult(note: "your API key was rejected")
+        case 429: return VirusTotalResult(note: "daily or per-minute limit reached")
+        case 200..<300: break
+        default: return VirusTotalResult(note: "unavailable right now")
+        }
+        guard let data = body.data(using: .utf8), let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let attributes = (root["data"] as? [String: Any])?["attributes"] as? [String: Any], let stats = attributes["last_analysis_stats"] as? [String: Any] else {
+            return VirusTotalResult(note: "unavailable right now")
+        }
+        func n(_ k: String) -> Int { (stats[k] as? Int) ?? 0 }
+        var r = VirusTotalResult(malicious: n("malicious"), suspicious: n("suspicious"), total: n("malicious") + n("suspicious") + n("harmless") + n("undetected"))
+        if r.total == 0 { r.note = "no results yet" }
+        return r
+    }
+}
+
 /// What macOS says about a downloaded app's signature and whether Gatekeeper would let it open. The platform runs `codesign` and `spctl`;
 /// this reads their answers, and decides what ReleaseSync does about them (the Mac counterpart of the Windows `Verifier` rules).
 public struct Assessment: Equatable, Sendable {
@@ -13,9 +43,11 @@ public struct Assessment: Equatable, Sendable {
     public var signer: String?
     /// The download's SHA-256 matched what the project published (nil: the project published none).
     public var checksumMatched: Bool?
+    /// VirusTotal's opinion, when that check is switched on.
+    public var virusTotal: VirusTotalResult?
 
-    public init(signature: Signature, gatekeeperAccepts: Bool, notarized: Bool, signer: String? = nil, checksumMatched: Bool? = nil) {
-        self.signature = signature; self.gatekeeperAccepts = gatekeeperAccepts; self.notarized = notarized; self.signer = signer; self.checksumMatched = checksumMatched
+    public init(signature: Signature, gatekeeperAccepts: Bool, notarized: Bool, signer: String? = nil, checksumMatched: Bool? = nil, virusTotal: VirusTotalResult? = nil) {
+        self.signature = signature; self.gatekeeperAccepts = gatekeeperAccepts; self.notarized = notarized; self.signer = signer; self.checksumMatched = checksumMatched; self.virusTotal = virusTotal
     }
 
     /// `codesign --verify --deep --strict`: exit status 0 means the signature is intact.
@@ -58,6 +90,8 @@ public struct Assessment: Equatable, Sendable {
         if checksumMatched == false { return .blocked("The download's checksum doesn't match the one the project published, so ReleaseSync deleted it. Try again; if it keeps happening, don't install it.") }
         if signature == .invalid { return .blocked("The app's signature is invalid: it was changed after it was signed. ReleaseSync stopped and deleted it.") }
         var findings: [String] = []
+        // an engine flagging the file always asks, whatever the person said about this app
+        if let vt = virusTotal, vt.flagged { return .confirm(["\(vt.malicious + vt.suspicious) of \(vt.total) antivirus engines on VirusTotal flag this file"]) }
         if signature == .unsigned { findings.append("it isn't signed by a developer") }
         else if !gatekeeperAccepts { findings.append("macOS can't confirm it is safe (it isn't notarized by Apple)") }
         if findings.isEmpty || trustUnsigned { return .ok }
@@ -74,6 +108,7 @@ public struct Assessment: Equatable, Sendable {
         case .invalid: parts.append("INVALID SIGNATURE")
         }
         if let m = checksumMatched { parts.append(m ? "checksum verified" : "CHECKSUM MISMATCH") } else { parts.append("no checksum published") }
+        if let vt = virusTotal { parts.append(vt.total > 0 ? "VirusTotal: \(vt.malicious + vt.suspicious) of \(vt.total) flag it" : "VirusTotal: \(vt.note ?? "no result")") }
         return parts.joined(separator: ", ")
     }
 }

@@ -30,7 +30,7 @@ struct LibraryPage: View {
             PageHeader(title: "Library", subtitle: subtitle(r)).padding(.horizontal, Theme.pagePadding).padding(.top, 14)
             if model.apps.isEmpty {
                 EmptyMessage(symbol: "books.vertical", title: "Your library is empty",
-                             message: "Apps you add in ReleaseSync on your other devices show up here, kept in sync through your private GitHub Gist.", brand: true)
+                             message: "Add an app from the bar at the top (paste a link or type a name), pick one in Discover, or scan this Mac for apps you already have.", brand: true)
             } else {
                 toolbar(r).padding(.horizontal, Theme.pagePadding).padding(.vertical, 16)
                 if r.sections.isEmpty && r.emptyGroups.isEmpty {
@@ -57,7 +57,7 @@ struct LibraryPage: View {
         if r.hidden > 0 { s += "  ·  \(r.hidden) hidden" }
         if model.isChecking, let p = model.checkProgress { s += "  ·  checking \(p.done) of \(p.total)…" }
         else if let last = model.lastCheck { s += "  ·  checked " + RelativeDateTimeFormatter.short.localizedString(for: last, relativeTo: Date()) }
-        else if let last = model.lastFetched { s += "  ·  synced " + RelativeDateTimeFormatter.short.localizedString(for: last, relativeTo: Date()) }
+        else if let last = model.lastSynced { s += "  ·  synced " + RelativeDateTimeFormatter.short.localizedString(for: last, relativeTo: Date()) }
         return s
     }
 

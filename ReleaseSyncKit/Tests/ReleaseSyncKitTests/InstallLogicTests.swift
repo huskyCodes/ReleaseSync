@@ -101,6 +101,38 @@ final class InstallLogicTests: XCTestCase {
     }
 }
 
+final class VirusTotalTests: XCTestCase {
+    func testAnswersAreReadInPlainWords() {
+        let ok = VirusTotalResult.parse(status: 200, body: #"{"data":{"attributes":{"last_analysis_stats":{"malicious":0,"suspicious":0,"harmless":60,"undetected":10}}}}"#)
+        XCTAssertEqual(ok.total, 70); XCTAssertFalse(ok.flagged)
+        let bad = VirusTotalResult.parse(status: 200, body: #"{"data":{"attributes":{"last_analysis_stats":{"malicious":2,"suspicious":1,"harmless":60,"undetected":7}}}}"#)
+        XCTAssertTrue(bad.flagged); XCTAssertEqual(bad.malicious + bad.suspicious, 3)
+        XCTAssertEqual(VirusTotalResult.parse(status: 404, body: "").note, "never seen before (that's common for new releases)")
+        XCTAssertEqual(VirusTotalResult.parse(status: 401, body: "").note, "your API key was rejected")
+        XCTAssertEqual(VirusTotalResult.parse(status: 429, body: "").note, "daily or per-minute limit reached")
+        XCTAssertEqual(VirusTotalResult.parse(status: 500, body: "").note, "unavailable right now")
+        XCTAssertEqual(VirusTotalResult.parse(status: 200, body: "garbage").note, "unavailable right now")
+        XCTAssertEqual(VirusTotalResult.parse(status: 200, body: #"{"data":{"attributes":{"last_analysis_stats":{}}}}"#).note, "no results yet")
+    }
+
+    func testAFlaggedFileAlwaysAsksEvenForAnAppThePersonTrusts() {
+        let flagged = Assessment(signature: .signed, gatekeeperAccepts: true, notarized: true, checksumMatched: true, virusTotal: VirusTotalResult(malicious: 1, total: 70))
+        if case .confirm(let why) = flagged.verdict(trustUnsigned: true) { XCTAssertTrue(why[0].contains("1 of 70")) } else { XCTFail() }
+        let clean = Assessment(signature: .signed, gatekeeperAccepts: true, notarized: true, checksumMatched: true, virusTotal: VirusTotalResult(total: 70))
+        XCTAssertEqual(clean.verdict(trustUnsigned: false), .ok)
+        XCTAssertTrue(clean.summary.contains("VirusTotal: 0 of 70"))
+    }
+
+    func testThePersonCanChooseTheBuild() {
+        defer { MacAssets.Arch.override = nil }
+        let list = [AssetInfo(name: "Tool-arm64.dmg", url: "https://e.test/a"), AssetInfo(name: "Tool-x64.dmg", url: "https://e.test/b")]
+        MacAssets.Arch.override = .x64
+        XCTAssertEqual(MacAssets.pick(list)?.name, "Tool-x64.dmg")
+        MacAssets.Arch.override = .arm64
+        XCTAssertEqual(MacAssets.pick(list)?.name, "Tool-arm64.dmg")
+    }
+}
+
 final class AppMatcherTests: XCTestCase {
     let library: [(key: String, repo: String, displayName: String?)] = [
         ("github:rxhanson/rectangle", "Rectangle", nil), ("github:example/pixel-player", "pixel-player", "Pixel Player"), ("github:fake/tool", "tool", nil)]

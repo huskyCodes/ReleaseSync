@@ -40,7 +40,7 @@ final class MacInstallerTests: XCTestCase {
         try? fm.createDirectory(at: applications, withIntermediateDirectories: true)
         let m = MacInstaller(paths: InstallPaths(applications: applications, backups: backups, downloads: root.appendingPathComponent("Downloads")),
                              store: InstallStore(url: root.appendingPathComponent("installs.json")), downloader: downloader)
-        m.applyQuarantine = false
+        m.settings = { InstallerSettings(markDownloaded: false) }
         return m
     }
 
