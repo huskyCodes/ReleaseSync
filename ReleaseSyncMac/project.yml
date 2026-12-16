@@ -38,6 +38,7 @@ targets:
         MARKETING_VERSION: 0.1.0
         CURRENT_PROJECT_VERSION: 1
         PRODUCT_NAME: ReleaseSync
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_VERSION: "5.0"
         # hardened runtime, with no exceptions
         ENABLE_HARDENED_RUNTIME: YES

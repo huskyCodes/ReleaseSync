@@ -138,6 +138,39 @@ final class InstallModel {
         } catch { report("\(app.title): \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)", .error, toast: true) }
     }
 
+    // MARK: the rest of what can be done with an app (the screens are written against these; the engine fills them in)
+
+    /// Earlier versions of an app kept on this Mac (made whenever one is replaced), newest first.
+    struct Backup: Identifiable, Equatable { let version: String; let date: Date; let url: URL; var id: URL { url } }
+    func backups(for app: SyncApp) -> [Backup] { [] }
+    /// Puts an earlier version back; the one it replaces is kept in its place.
+    func restore(_ backup: Backup, of app: SyncApp) async {}
+
+    /// Installs one particular download of a version (the person picked it), or the best one when `asset` is nil.
+    func install(_ app: SyncApp, info: AppRelease?, tag: String, asset: AssetInfo?) async { await install(app, info: info, tag: tag) }
+    /// Downloads and installs the installed version again.
+    func reinstall(_ app: SyncApp, info: AppRelease?) async { await install(app, info: info, tag: installedVersion(for: app.key)) }
+    /// Stops an install that is under way.
+    func cancel(_ app: SyncApp) {}
+    /// Downloads a file without installing it and shows it in Finder.
+    func downloadOnly(_ app: SyncApp, tag: String, asset: AssetInfo) async {}
+
+    /// Moves an installed app to another folder.
+    func move(_ app: SyncApp, to folder: URL) async {}
+    /// The person says this app is installed, at this version, without ReleaseSync knowing where.
+    func markInstalled(_ app: SyncApp, version: String) async {}
+    /// The person shows ReleaseSync where the app already is; its version is read from it.
+    func locate(_ app: SyncApp, at url: URL, info: AppRelease?) async {}
+    /// Shows the app as not installed, leaving its files alone.
+    func forgetInstall(_ app: SyncApp) async {}
+    /// Where the app goes when it is installed, if the person chose its own folder (nil: the usual one). It belongs to this Mac.
+    func customFolder(for key: String) -> URL? { nil }
+    func setCustomFolder(_ folder: URL?, for key: String) {}
+    /// Carries what is installed over to a new key, when an app is pointed at another repository.
+    func rekey(from old: String, to new: String) async {}
+    /// Whether Open does something: there is an app to open (or, when following source code, its folder).
+    func canOpen(_ app: SyncApp) -> Bool { records[app.key].map { FileManager.default.fileExists(atPath: $0.bundlePath) } ?? false }
+
     // MARK: apps that were already here
 
     /// Starts tracking an app that is already on this Mac (found by the scan): its version is matched to the release it is, if it can be.
