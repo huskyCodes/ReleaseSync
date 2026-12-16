@@ -10,6 +10,7 @@ struct AppModels {
     let library: LibraryModel
     let install: InstallModel
     let add: AddModel
+    let details: RepoDetailsModel
     let discover: DiscoverModel
     let scan: ScanModel
     let scheduler: UpdateScheduler
@@ -28,9 +29,15 @@ struct AppModels {
             if await MainActor.run(body: { prefs.useVirusTotal }) { chosen.virusTotalKey = try? await Task.detached { try keychain.read(SecretTarget.virusTotalKey) }.value }
             return chosen
         }
-        let discover = DiscoverModel(client: client, prefs: prefs, meter: meter, blobs: EncryptedFileBlobStore(url: EncryptedFileBlobStore.defaultURL("discover.cache"), secrets: keychain))
-        return AppModels(prefs: prefs, library: library, install: InstallModel(installer: installer, log: activity, toasts: toasts), discover: discover, scan: ScanModel(),
+        let discover = DiscoverModel(client: client, prefs: prefs, meter: meter, blobs: EncryptedFileBlobStore(url: EncryptedFileBlobStore.defaultURL("discover.cache"), secrets: keychain),
+                                     starBlobs: EncryptedFileBlobStore(url: EncryptedFileBlobStore.defaultURL("stars.cache"), secrets: keychain))
+        let models = AppModels(prefs: prefs, library: library, install: InstallModel(installer: installer, log: activity, toasts: toasts), discover: discover, scan: ScanModel(),
                          lan: LanModel(secrets: LanPairSecrets(store: keychain)), toasts: toasts, activity: activity)
+        models.add.findApps = {
+            let folders = [URL(fileURLWithPath: "/Applications"), FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")]
+            return await Task.detached(priority: .userInitiated) { ScanModel.findApps(in: folders) }.value
+        }
+        return models
     }
 
     /// Made-up data to look at. Nothing is read from this Mac, saved or fetched.
@@ -61,19 +68,38 @@ struct AppModels {
         self.prefs = prefs; self.library = library; self.install = install; self.discover = discover; self.scan = scan; self.lan = lan; self.toasts = toasts; self.activity = activity
         self.nav = nav ?? Navigator()
         add = AddModel(library: library, install: install, toasts: toasts, log: activity)
+        details = RepoDetailsModel(library: library, toasts: toasts)
         scheduler = UpdateScheduler(library: library, install: install, prefs: prefs, log: activity)
         library.syncConfig = { prefs.syncConfig }
         library.checkConcurrency = { prefs.parallelChecks }
         library.thisDevice = DeviceIdentity.make(name: prefs.deviceName.isEmpty ? Host.current().localizedName : prefs.deviceName)
         add.installAfterAdding = { prefs.installAfterAdding }
         add.newAppsIncludePrereleases = { prefs.defaultPrereleases }
+        wireDiscovery()
+    }
+
+    /// Searching, a project's details and adding it are separate models that hand over to each other.
+    private func wireDiscovery() {
+        let (add, details, discover, nav, prefs, library, toasts, activity) = (add, details, discover, nav, prefs, library, toasts, activity)
+        add.showsHints = { prefs.safetyHints }
+        details.showsHints = { prefs.safetyHints }
+        add.showPage = { nav.show($0) }
+        add.showApp = { nav.open($0) }
+        add.searchDiscover = { [weak discover] in discover?.search($0, for: $1) }
+        add.showOwner = { [weak discover] in discover?.showOwner(source: $0, login: $1) }
+        add.opened = { [weak details] in details?.close() }
+        add.picked = { [weak discover] in if discover?.choosingFor != nil { discover?.backToBrowse(); nav.show(.scan) } }        // back to the app it was picked for
+        discover.prepare = { await library.prepareClient() }
+        discover.showPage = { [weak add, weak details] in add?.close(); details?.close(); nav.closeDrawer(); nav.show(.discover) }
+        discover.say = { toasts.show($0, $1) }
+        discover.note = { activity.add($0, .success) }
     }
 }
 
 extension View {
     /// Gives a screen every model it may ask for.
     func models(_ m: AppModels) -> some View {
-        environment(m.prefs).environment(m.library).environment(m.install).environment(m.add).environment(m.discover).environment(m.scan).environment(m.scheduler)
+        environment(m.prefs).environment(m.library).environment(m.install).environment(m.add).environment(m.details).environment(m.discover).environment(m.scan).environment(m.scheduler)
             .environment(m.lan).environment(m.toasts).environment(m.activity).environment(m.nav)
     }
 }

@@ -8,7 +8,6 @@ struct RootView: View {
     @Environment(Toasts.self) private var toasts
     @Environment(Navigator.self) private var nav
     @Environment(InstallModel.self) private var install
-    @Environment(AddModel.self) private var add
     @Environment(UpdateScheduler.self) private var scheduler
 
     var body: some View {
@@ -47,7 +46,7 @@ struct RootView: View {
             await scheduler.begin()
         }
         .installQuestions()
-        .sheet(isPresented: Binding(get: { add.isOpen }, set: { if !$0 { add.close() } })) { AddSheet() }
+        .projectSheets()
         .onChange(of: model.doc?.apps.map(\.key)) { _, keys in if let d = nav.drawerApp, keys?.contains(d.key) != true { nav.closeDrawer() } }
         .frame(minWidth: 820, minHeight: 520)
     }

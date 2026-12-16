@@ -44,6 +44,8 @@ final class ViewPrefs {
     /// Tell the person once about each new version.
     var notifyOfUpdates = true { didSet { save("NotifyOfUpdates", notifyOfUpdates) } }
     var discoverIntroSeen = false { didSet { save("DiscoverIntroSeen", discoverIntroSeen) } }
+    /// Whose stars the Your stars tab shows.
+    var starsUser = "" { didSet { save("StarsUser", starsUser) } }
 
     // General
     /// Show ReleaseSync's icon in the menu bar, with the number of updates waiting.
@@ -113,6 +115,7 @@ final class ViewPrefs {
         discoverMacOnly = defaults.object(forKey: "DiscoverMacOnly") as? Bool ?? true
         discoverLight = defaults.object(forKey: "DiscoverLight") as? Bool ?? false
         discoverIntroSeen = defaults.object(forKey: "DiscoverIntroSeen") as? Bool ?? false
+        starsUser = defaults.string(forKey: "StarsUser") ?? ""
         checkEveryHours = [0, 1, 3, 6, 12, 24].contains(defaults.object(forKey: "CheckEveryHours") as? Int ?? 6) ? (defaults.object(forKey: "CheckEveryHours") as? Int ?? 6) : 6
         notifyOfUpdates = defaults.object(forKey: "NotifyOfUpdates") as? Bool ?? true
         syncMode = SyncConfig.Mode(rawValue: defaults.string(forKey: "SyncMode") ?? "") ?? .off
@@ -150,7 +153,7 @@ final class ViewPrefs {
         loading = true
         viewMode = fresh.viewMode; sort = fresh.sort; groupItems = fresh.groupItems; autoGroups = fresh.autoGroups; tryViewMode = fresh.tryViewMode; trySort = fresh.trySort
         tryGroup = fresh.tryGroup; appearance = fresh.appearance; discoverMode = fresh.discoverMode; discoverCategory = fresh.discoverCategory
-        discoverCompareWeek = fresh.discoverCompareWeek; discoverMacOnly = fresh.discoverMacOnly; discoverLight = fresh.discoverLight; discoverIntroSeen = fresh.discoverIntroSeen
+        discoverCompareWeek = fresh.discoverCompareWeek; discoverMacOnly = fresh.discoverMacOnly; discoverLight = fresh.discoverLight; discoverIntroSeen = fresh.discoverIntroSeen; starsUser = fresh.starsUser
         checkEveryHours = fresh.checkEveryHours; notifyOfUpdates = fresh.notifyOfUpdates; showMenuBar = fresh.showMenuBar; keepRunning = fresh.keepRunning
         confirmRemove = fresh.confirmRemove; checkOnStart = fresh.checkOnStart; installUpdatesAutomatically = fresh.installUpdatesAutomatically
         defaultPrereleases = fresh.defaultPrereleases; parallelChecks = fresh.parallelChecks; installAfterAdding = fresh.installAfterAdding
