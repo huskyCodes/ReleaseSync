@@ -30,6 +30,8 @@ public struct SyncApp: Equatable, Sendable {
     public var autoUpdate = false
     public var mode = InstallMode.auto
     public var customArgs: String?
+    /// Follows the project's source code (its newest commit) instead of its releases, for projects that don't publish any.
+    public var trackSource = false
     public var displayName: String?
     public var note: String?
     public var tags: String?
@@ -60,6 +62,7 @@ public struct SyncApp: Equatable, Sendable {
             self.mode = mode
         }
         customArgs = try v.string("CustomArgs")
+        trackSource = try v.bool("TrackSource") ?? false
         displayName = try v.string("DisplayName")
         note = try v.string("Note")
         tags = try v.string("Tags")
@@ -76,6 +79,7 @@ public struct SyncApp: Equatable, Sendable {
         m += [JSONMember("Pinned", .bool(pinned)), JSONMember("Hidden", .bool(hidden)), JSONMember("IncludePrereleases", .bool(includePrereleases)),
               JSONMember("IgnoreUpdates", .bool(ignoreUpdates)), JSONMember("AutoUpdate", .bool(autoUpdate)), JSONMember("Mode", .string(mode.rawValue))]
         if let customArgs { m.append(JSONMember("CustomArgs", .string(customArgs))) }
+        m.append(JSONMember("TrackSource", .bool(trackSource)))
         if let displayName { m.append(JSONMember("DisplayName", .string(displayName))) }
         if let note { m.append(JSONMember("Note", .string(note))) }
         if let tags { m.append(JSONMember("Tags", .string(tags))) }

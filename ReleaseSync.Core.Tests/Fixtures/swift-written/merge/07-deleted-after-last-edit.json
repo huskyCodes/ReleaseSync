@@ -14,6 +14,7 @@
       "IgnoreUpdates": false,
       "AutoUpdate": false,
       "Mode": "Auto",
+      "TrackSource": false,
       "TrustUnsigned": false,
       "AddedAt": "2026-01-01T12:00:00Z",
       "ModifiedAt": "2026-01-01T12:10:00Z"

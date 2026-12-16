@@ -14,6 +14,7 @@
       "IgnoreUpdates": false,
       "AutoUpdate": false,
       "Mode": "Auto",
+      "TrackSource": false,
       "Note": "apple",
       "TrustUnsigned": false,
       "AddedAt": "2026-01-01T12:00:00Z",
@@ -30,6 +31,7 @@
       "IgnoreUpdates": false,
       "AutoUpdate": false,
       "Mode": "Auto",
+      "TrackSource": false,
       "TrustUnsigned": false,
       "AddedAt": "2026-01-01T12:00:00Z",
       "ModifiedAt": "2026-01-01T12:03:00Z"
@@ -45,6 +47,7 @@
       "IgnoreUpdates": false,
       "AutoUpdate": false,
       "Mode": "Installer",
+      "TrackSource": false,
       "TrustUnsigned": false,
       "AddedAt": "2026-01-01T12:00:00Z",
       "ModifiedAt": "2026-01-01T12:03:00Z"
@@ -61,6 +64,7 @@
       "IgnoreUpdates": false,
       "AutoUpdate": false,
       "Mode": "Auto",
+      "TrackSource": false,
       "TrustUnsigned": false,
       "AddedAt": "2026-01-01T12:00:00Z",
       "ModifiedAt": "2026-01-01T12:03:00Z"
@@ -76,6 +80,7 @@
       "IgnoreUpdates": false,
       "AutoUpdate": false,
       "Mode": "Auto",
+      "TrackSource": false,
       "Note": "has a note",
       "TrustUnsigned": false,
       "AddedAt": "2026-01-01T12:00:00Z",
@@ -92,6 +97,7 @@
       "IgnoreUpdates": false,
       "AutoUpdate": false,
       "Mode": "Auto",
+      "TrackSource": false,
       "DisplayName": "Zed",
       "TrustUnsigned": false,
       "AddedAt": "2026-01-01T12:00:00Z",
@@ -108,6 +114,7 @@
       "IgnoreUpdates": false,
       "AutoUpdate": false,
       "Mode": "Auto",
+      "TrackSource": false,
       "TrustUnsigned": false,
       "AddedAt": "2026-01-01T12:00:00Z",
       "ModifiedAt": "2026-01-01T12:03:00Z"
@@ -123,6 +130,7 @@
       "IgnoreUpdates": false,
       "AutoUpdate": false,
       "Mode": "Auto",
+      "TrackSource": false,
       "TrustUnsigned": false,
       "AddedAt": "2026-01-01T12:00:00Z",
       "ModifiedAt": "2026-01-01T12:03:00Z"

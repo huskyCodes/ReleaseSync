@@ -91,6 +91,40 @@ public actor SourceClient {
         }
     }
 
+    /// The project's source code as if it were a release: the newest commit on its main branch, with the code as one .zip to download. Its version
+    /// reads like main@5397c0a, and its date is the commit's, so a newer commit shows as an update. The same as `GetSourceAsync` in ReleaseSync.Core.
+    public func sourceCode(source: String, owner: String, repo: String) async throws -> ReleaseResult {
+        let (kind, host) = Self.split(source)
+        let info = try await self.repo(source: source, owner: owner, repo: repo)
+        let branch = info.defaultBranch ?? "main", what = "\(owner)/\(repo)"
+        func text(_ v: JSONValue?, _ name: String) -> String { ((try? v?.string(name)) ?? nil) ?? "" }
+        let sha: String, message: String, date: Timestamp?, archive: String
+        switch kind {
+        case .github:
+            let c = try json(try await githubGet("repos/\(Self.escaped(owner))/\(Self.escaped(repo))/commits/\(Self.escaped(branch))", what: what))
+            let commit = c.present("commit")
+            sha = text(c, "sha"); message = text(commit, "message"); date = (try? commit?.present("committer")?.timestamp("date")) ?? nil
+            archive = "https://github.com/\(owner)/\(repo)/archive/\(sha).zip"
+        case .gitlab:
+            let c = try json(try await otherGet("https://\(host)/api/v4/projects/\(Self.escaped(owner + "/" + repo))/repository/commits/\(Self.escaped(branch))", what: what))
+            sha = text(c, "id"); message = text(c, "message"); date = (try? c.timestamp("committed_date")) ?? nil
+            archive = "https://\(host)/\(owner)/\(repo)/-/archive/\(sha)/\(repo)-\(sha).zip"
+        case .forgejo:
+            let reply = try await otherGet("https://\(host)/api/v1/repos/\(Self.escaped(owner))/\(Self.escaped(repo))/commits?sha=\(Self.escaped(branch))&limit=1&stat=false", what: what, forgejo: true, host: host)
+            guard case .array(let items) = try json(reply), let c = items.first else { throw SourceError("\(what) has no source code yet.") }
+            let commit = c.present("commit")
+            sha = text(c, "sha"); message = text(commit, "message"); date = (try? commit?.present("committer")?.timestamp("date")) ?? nil
+            archive = "https://\(host)/\(owner)/\(repo)/archive/\(sha).zip"
+        }
+        guard sha.count >= 7, sha.allSatisfy(\.isHexDigit) else { throw SourceError("\(what) has no source code yet.") }
+        let short = String(sha.prefix(7))
+        var rel = ReleaseInfo()
+        rel.tag = "\(branch)@\(short)"; rel.name = "Source code, \(branch) branch"; rel.body = message; rel.publishedAt = date
+        rel.htmlUrl = RepoRef.urlFor(source: source, owner: owner, repo: repo) + (kind == .gitlab ? "/-/commit/" : "/commit/") + sha
+        rel.assets = [AssetInfo(name: "\(repo)-\(branch.replacingOccurrences(of: "/", with: "-"))-\(short).zip", url: archive)]
+        return ReleaseResult(releases: [rel])
+    }
+
     // MARK: searching
 
     // GitHub allows about 30 searches a minute with a token and 10 without. A small bucket lets a whole tab (a handful of searches) go out at
@@ -224,6 +258,7 @@ public actor SourceClient {
         info.archived = (try? e.bool("archived")) ?? false
         info.createdAt = try? e.timestamp("created_at")
         info.pushedAt = try? e.timestamp("last_activity_at")
+        info.defaultBranch = try? e.string("default_branch")
         info.ownerLogin = path.contains("/") ? String(path[..<path.lastIndex(of: "/")!]) : owner
         info.avatarUrl = ((try? e.string("avatar_url")) ?? nil) ?? ((try? e.present("namespace")?.string("avatar_url")) ?? nil)
         info.topics = ((try? e.stringList("topics")) ?? []).filter { !$0.isEmpty }
@@ -278,6 +313,7 @@ public actor SourceClient {
         info.language = try? e.string("language")
         info.createdAt = try? e.timestamp("created_at")
         info.pushedAt = try? e.timestamp("updated_at")
+        info.defaultBranch = try? e.string("default_branch")
         let o = e.present("owner")
         info.ownerLogin = ((try? o?.string("login")) ?? nil) ?? owner
         info.avatarUrl = ((try? o?.string("avatar_url")) ?? nil) ?? (try? e.string("avatar_url")) ?? nil

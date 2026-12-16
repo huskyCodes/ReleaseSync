@@ -57,6 +57,7 @@ public struct RepoInfo: Equatable, Sendable, Codable {
     public var homepage: String?
     public var createdAt: Timestamp?
     public var pushedAt: Timestamp?
+    public var defaultBranch: String?
     /// Where it lives: `github`, or for example `forgejo:git.example.test`.
     public var source = "github"
 
@@ -135,6 +136,7 @@ extension RepoInfo {
         homepage = try? v.string("homepage")
         createdAt = try? v.timestamp("created_at")
         pushedAt = try? v.timestamp("pushed_at")
+        defaultBranch = try? v.string("default_branch")
         if ownerLogin.isEmpty { ownerLogin = fullName.split(separator: "/").first.map(String.init) ?? "" }
     }
 }

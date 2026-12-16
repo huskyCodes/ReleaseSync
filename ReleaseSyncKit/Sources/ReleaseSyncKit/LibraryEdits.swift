@@ -79,11 +79,11 @@ public enum LibraryEdits {
     // MARK: adding
 
     /// Adds a project to the library (nothing happens when it is already there). The project leaves Try later, and any earlier deletion of it is forgotten.
-    public static func addApp(source: String, owner: String, repo: String, assetPattern: String? = nil, in doc: inout SyncDoc, now: Timestamp) -> Bool {
+    public static func addApp(source: String, owner: String, repo: String, assetPattern: String? = nil, includePrereleases: Bool = false, in doc: inout SyncDoc, now: Timestamp) -> Bool {
         let key = SyncApp.makeKey(source: source, owner: owner, repo: repo)
         guard !owner.isEmpty, !repo.isEmpty, !doc.apps.contains(where: { $0.key == key }) else { return false }
         var app = SyncApp()
-        app.key = key; app.source = source; app.owner = owner; app.repo = repo; app.assetPattern = assetPattern
+        app.key = key; app.source = source; app.owner = owner; app.repo = repo; app.assetPattern = assetPattern; app.includePrereleases = includePrereleases
         app.addedAt = now; app.modifiedAt = now
         doc.apps.append(app)
         doc.apps.sort { Array($0.key.utf16).lexicographicallyPrecedes(Array($1.key.utf16)) }
@@ -111,6 +111,61 @@ public enum LibraryEdits {
     public static func setTrustUnsigned(_ key: String, _ on: Bool, in doc: inout SyncDoc, now: Timestamp) -> Bool { edit(key, in: &doc, now: now) { $0.trustUnsigned = on } }
     /// Skip one version (nil: stop skipping).
     public static func setSkippedVersion(_ key: String, _ tag: String?, in doc: inout SyncDoc, now: Timestamp) -> Bool { edit(key, in: &doc, now: now) { $0.skippedVersion = tag } }
+    /// Follow the project's source code instead of its releases, or go back. What was chosen for the old one (a skipped version, a preferred file) is dropped.
+    public static func setTrackSource(_ key: String, _ on: Bool, in doc: inout SyncDoc, now: Timestamp) -> Bool {
+        edit(key, in: &doc, now: now) { if $0.trackSource != on { $0.trackSource = on; $0.skippedVersion = nil; $0.assetPattern = nil } }
+    }
+    public static func setMode(_ key: String, _ mode: InstallMode, in doc: inout SyncDoc, now: Timestamp) -> Bool { edit(key, in: &doc, now: now) { $0.mode = mode } }
+    /// Tags as one line, separated by commas (blank removes them).
+    public static func setTags(_ key: String, _ text: String, in doc: inout SyncDoc, now: Timestamp) -> Bool {
+        let tags = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: ", ")
+        return edit(key, in: &doc, now: now) { $0.tags = tags.isEmpty ? nil : tags }
+    }
+
+    /// Gives a group another name; its apps move along. Nothing happens when the new name is blank or belongs to another group.
+    public static func renameGroup(_ name: String, to newName: String, in doc: inout SyncDoc, now: Timestamp) -> Bool {
+        let new = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !new.isEmpty, new != name, let old = doc.customGroups.first(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else { return false }
+        let onlyCase = old.caseInsensitiveCompare(new) == .orderedSame
+        if !onlyCase && doc.customGroups.contains(where: { $0.caseInsensitiveCompare(new) == .orderedSame }) { return false }
+        let members = doc.apps.filter { $0.group?.caseInsensitiveCompare(old) == .orderedSame }.map(\.key)
+        doc.customGroups = doc.customGroups.map { $0 == old ? new : $0 }
+        doc.groupStamps[old] = nil
+        doc.groupStamps[new] = now
+        if !onlyCase { doc.tombstones[SyncMerger.groupKey(old)] = now }
+        doc.tombstones[SyncMerger.groupKey(new)] = nil
+        for key in members { _ = edit(key, in: &doc, now: now) { $0.group = new } }
+        return true
+    }
+
+    /// Points an app at another repository (the project moved, or the wrong one was chosen), keeping its group, notes and options.
+    /// Nothing happens when the new one is already in the library.
+    public static func relinkApp(_ key: String, source: String, owner: String, repo: String, in doc: inout SyncDoc, now: Timestamp) -> Bool {
+        let newKey = SyncApp.makeKey(source: source, owner: owner, repo: repo)
+        guard newKey != key, !owner.isEmpty, !repo.isEmpty, let i = doc.apps.firstIndex(where: { $0.key == key }), !doc.apps.contains(where: { $0.key == newKey }) else { return false }
+        var app = doc.apps[i]
+        app.key = newKey; app.source = source; app.owner = owner; app.repo = repo
+        app.skippedVersion = nil; app.assetPattern = nil
+        app.addedAt = now; app.modifiedAt = stamp(now, after: app.modifiedAt)
+        doc.apps[i] = app
+        doc.apps.sort { Array($0.key.utf16).lexicographicallyPrecedes(Array($1.key.utf16)) }
+        doc.tombstones[key] = now
+        doc.tombstones[newKey] = nil
+        _ = removeTryLater(newKey, in: &doc, now: now)
+        return true
+    }
+
+    /// The note on a Try later item (blank removes it).
+    public static func setTryLaterNote(_ key: String, _ text: String, in doc: inout SyncDoc, now: Timestamp) -> Bool {
+        guard let i = doc.tryLater.firstIndex(where: { $0.key == key }) else { return false }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines), note = trimmed.isEmpty ? nil : trimmed
+        guard doc.tryLater[i].note != note else { return false }
+        let before = doc.tryLater[i].stamp
+        doc.tryLater[i].note = note
+        doc.tryLater[i].modifiedAt = stamp(now, after: before)
+        return true
+    }
+
     /// The download the person prefers, as a pattern (nil: pick automatically).
     public static func setAssetPattern(_ key: String, _ pattern: String?, in doc: inout SyncDoc, now: Timestamp) -> Bool { edit(key, in: &doc, now: now) { $0.assetPattern = pattern } }
     /// A name to show instead of the repository's (a blank name goes back to the repository's).

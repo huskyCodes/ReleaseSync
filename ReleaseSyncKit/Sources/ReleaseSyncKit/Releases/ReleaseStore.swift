@@ -52,6 +52,8 @@ public struct AppRelease: Codable, Equatable, Sendable {
     public var releases: [ReleaseSummary] = []
     public var lastChecked: Timestamp?
     public var lastError: String?
+    /// The project's page answered "not found": it may have moved or been removed. (Optional so data saved by earlier versions still opens.)
+    public var repoMissing: Bool?
     public var meta: RepoMeta?
     public init() {}
 
@@ -65,8 +67,10 @@ public struct CheckTarget: Equatable, Sendable {
     public var owner: String
     public var repo: String
     public var includePrereleases: Bool
-    public init(key: String, source: String, owner: String, repo: String, includePrereleases: Bool = false) {
-        self.key = key; self.source = source; self.owner = owner; self.repo = repo; self.includePrereleases = includePrereleases
+    /// Follow the newest commit instead of releases.
+    public var trackSource: Bool
+    public init(key: String, source: String, owner: String, repo: String, includePrereleases: Bool = false, trackSource: Bool = false) {
+        self.key = key; self.source = source; self.owner = owner; self.repo = repo; self.includePrereleases = includePrereleases; self.trackSource = trackSource
     }
 }
 
@@ -120,12 +124,13 @@ public actor ReleaseStore {
     // MARK: checking
 
     static func select(_ releases: [ReleaseInfo], includePrereleases: Bool) -> ReleaseInfo? {
-        releases.first { !$0.draft && (includePrereleases || !$0.prerelease) }
+        let usable = releases.filter { !$0.draft && (includePrereleases || !$0.prerelease) }
+        return usable.first { !VersionUtil.isOneOff($0.tag) } ?? usable.first       // a throwaway build of work in progress isn't what people mean by the latest version
     }
 
     static func apply(_ releases: [ReleaseInfo], to entry: inout AppRelease, includePrereleases: Bool) {
         guard let rel = select(releases, includePrereleases: includePrereleases) else {
-            entry.lastError = releases.isEmpty ? "No releases have been published for this repository." : "No stable releases yet. Turn on pre-releases to track the newest build."
+            entry.lastError = releases.isEmpty ? "No releases have been published for this repository. You can follow its source code instead." : "No stable releases yet. Turn on pre-releases to track the newest build."
             return
         }
         entry.latestTag = rel.tag; entry.latestName = rel.name; entry.latestNotes = rel.body.map { String($0.prefix(3000)) }
@@ -140,9 +145,55 @@ public actor ReleaseStore {
         entry.lastError = nil
     }
 
+    /// Forgets one app's saved releases (it now follows another project, or its source code), keeping nothing that could be mistaken for the new one.
+    public func reset(_ key: String) async { entries[key] = nil; await save() }
+
+    /// Looks at one app right away, whether or not a full check is running (adding an app and pressing its own Check button use this).
+    public func checkOne(_ target: CheckTarget, now: Timestamp = .now()) async -> Result<AppRelease, Error> {
+        await load()
+        let outcome = await Self.look(target, entries[target.key] ?? AppRelease(), client: client, manual: true, now: now)
+        entries[target.key] = outcome.entry
+        await save()
+        if let error = outcome.error { return .failure(error) }
+        return .success(outcome.entry)
+    }
+
+    static func missingText(_ t: CheckTarget) -> String {
+        "\(t.owner)/\(t.repo) can't be found any more. It may have moved or been removed. If you know where it went, choose Change repository below. Your installed copy isn't affected."
+    }
+
+    private static func look(_ target: CheckTarget, _ current: AppRelease, client: SourceClient, manual: Bool, now: Timestamp) async -> (entry: AppRelease, notModified: Bool, error: Error?) {
+        var entry = current
+        do {
+            // details about the project are fetched once, then now and then
+            if entry.meta == nil || now.ticks - entry.meta!.fetched.ticks > metaLife {
+                if let info = try? await client.repo(source: target.source, owner: target.owner, repo: target.repo) {
+                    var m = RepoMeta()
+                    m.description = info.description; m.language = info.language; m.stars = info.stars; m.topics = info.topics; m.fetched = now
+                    m.avatarUrl = info.avatarUrl
+                    entry.meta = m
+                } else if entry.meta == nil { var m = RepoMeta(); m.fetched = now; entry.meta = m }       // don't ask again at once
+            }
+            let etag = manual || !entry.hasRelease ? nil : entry.etag
+            let result = target.trackSource ? try await client.sourceCode(source: target.source, owner: target.owner, repo: target.repo)
+                                            : try await client.releases(source: target.source, owner: target.owner, repo: target.repo, etag: etag)
+            if result.notModified { entry.lastError = nil }
+            else { entry.etag = result.etag; apply(result.releases, to: &entry, includePrereleases: target.includePrereleases || target.trackSource) }
+            entry.repoMissing = false
+            entry.lastChecked = now
+            return (entry, result.notModified, nil)
+        } catch {
+            entry.repoMissing = (error as? SourceError)?.status == 404
+            entry.lastError = entry.repoMissing == true ? missingText(target) : error.localizedDescription
+            entry.lastChecked = now
+            return (entry, false, error)
+        }
+    }
+
     /// Checks the apps for new releases. `manual` ignores how recently an app was looked at and its saved ETag.
     /// `progress` is told how many have finished. Safe to call while another check runs: the second call does nothing.
-    public func check(_ targets: [CheckTarget], manual: Bool, concurrency: Int = 4, now: Timestamp = .now(), progress: (@Sendable (Int, Int) -> Void)? = nil) async -> CheckSummary {
+    /// `keep` names every app in the library, so data about the ones not being checked (hidden apps, say) isn't forgotten.
+    public func check(_ targets: [CheckTarget], keep: Set<String>? = nil, manual: Bool, concurrency: Int = 4, now: Timestamp = .now(), progress: (@Sendable (Int, Int) -> Void)? = nil) async -> CheckSummary {
         await load()
         var summary = CheckSummary()
         guard !running else { return summary }
@@ -150,7 +201,7 @@ public actor ReleaseStore {
         defer { running = false }
 
         // forget apps that are no longer in the library
-        let wanted = Set(targets.map(\.key))
+        let wanted = (keep ?? []).union(targets.map(\.key))
         for k in entries.keys where !wanted.contains(k) { entries[k] = nil }
 
         let queue = targets.filter { t in
@@ -174,28 +225,9 @@ public actor ReleaseStore {
                 let target = queue[next]; next += 1
                 let current = entries[target.key] ?? AppRelease()
                 group.addTask { [client] in
-                    var entry = current
-                    do {
-                        // details about the project are fetched once, then now and then
-                        if entry.meta == nil || now.ticks - entry.meta!.fetched.ticks > Self.metaLife {
-                            if let info = try? await client.repo(source: target.source, owner: target.owner, repo: target.repo) {
-                                var m = RepoMeta()
-                                m.description = info.description; m.language = info.language; m.stars = info.stars; m.topics = info.topics; m.fetched = now
-                                m.avatarUrl = info.avatarUrl
-                                entry.meta = m
-                            } else if entry.meta == nil { var m = RepoMeta(); m.fetched = now; entry.meta = m }       // don't ask again at once
-                        }
-                        let etag = manual || !entry.hasRelease ? nil : entry.etag
-                        let result = try await client.releases(source: target.source, owner: target.owner, repo: target.repo, etag: etag)
-                        if result.notModified { entry.lastError = nil }
-                        else { entry.etag = result.etag; Self.apply(result.releases, to: &entry, includePrereleases: target.includePrereleases) }
-                        entry.lastChecked = now
-                        return (target.key, .success(entry), result.notModified)
-                    } catch {
-                        entry.lastError = error.localizedDescription
-                        entry.lastChecked = now
-                        return (target.key, .failure(error), false)
-                    }
+                    let r = await Self.look(target, current, client: client, manual: manual, now: now)
+                    if let error = r.error { return (target.key, .failure(error), false) }
+                    return (target.key, .success(r.entry), r.notModified)
                 }
                 return true
             }
@@ -206,7 +238,10 @@ public actor ReleaseStore {
                 switch result {
                 case .success(let entry): entries[key] = entry; summary.checked += 1; if notModified { summary.unchanged += 1 }
                 case .failure(let error):
-                    var entry = entries[key] ?? AppRelease(); entry.lastError = error.localizedDescription; entry.lastChecked = now; entries[key] = entry
+                    var entry = entries[key] ?? AppRelease()
+                    entry.repoMissing = (error as? SourceError)?.status == 404
+                    entry.lastError = entry.repoMissing == true ? targets.first { $0.key == key }.map(Self.missingText) : error.localizedDescription
+                    entry.lastChecked = now; entries[key] = entry
                     summary.failed += 1
                     if summary.firstError == nil { summary.firstError = error.localizedDescription }
                     if (error as? SourceError)?.rateLimited == true { stop = true; summary.stoppedEarly = true }

@@ -133,4 +133,47 @@ final class LibraryEditsTests: XCTestCase {
         XCTAssertFalse(LibraryEdits.setSkippedVersion("github:fake/a", "v2.0", in: &d, now: at(6)))
         XCTAssertTrue(LibraryEdits.setSkippedVersion("github:fake/a", nil, in: &d, now: at(7)))
     }
+
+    func testRenamingAGroupMovesItsAppsAndOtherDevicesFollow() {
+        var old = doc([app("a"), app("b")])
+        _ = LibraryEdits.setGroup("github:fake/a", "Games", in: &old, now: at(1)); _ = LibraryEdits.addGroup("Media", in: &old, now: at(1))
+        var d = old
+        XCTAssertTrue(LibraryEdits.renameGroup("games", to: "Retro", in: &d, now: at(5)))
+        let m = merged(old: old, edited: d)
+        XCTAssertEqual(Set(m.customGroups), ["Retro", "Media"]); XCTAssertEqual(m.apps[0].group, "Retro")
+        XCTAssertFalse(LibraryEdits.renameGroup("Retro", to: "media", in: &d, now: at(6)), "that name is taken")
+        XCTAssertFalse(LibraryEdits.renameGroup("Retro", to: "  ", in: &d, now: at(6)))
+        XCTAssertTrue(LibraryEdits.renameGroup("Retro", to: "RETRO", in: &d, now: at(7)), "only the capitals change")
+        XCTAssertEqual(merged(old: m, edited: d).apps[0].group, "RETRO")
+        XCTAssertTrue(merged(old: m, edited: d).customGroups.contains { $0.caseInsensitiveCompare("retro") == .orderedSame })
+    }
+
+    func testPointingAnAppAtAnotherRepositoryKeepsWhatThePersonWroteAboutIt() {
+        var old = doc([app("moved"), app("taken")])
+        _ = LibraryEdits.setNote("github:fake/moved", "keep me", in: &old, now: at(1)); _ = LibraryEdits.setSkippedVersion("github:fake/moved", "v1", in: &old, now: at(1))
+        var d = old
+        XCTAssertFalse(LibraryEdits.relinkApp("github:fake/moved", source: "github", owner: "fake", repo: "taken", in: &d, now: at(2)))
+        XCTAssertTrue(LibraryEdits.relinkApp("github:fake/moved", source: "codeberg", owner: "New", repo: "Home", in: &d, now: at(5)))
+        let m = merged(old: old, edited: d)
+        XCTAssertEqual(m.apps.map(\.key), ["codeberg:new/home", "github:fake/taken"])
+        XCTAssertEqual(m.apps[0].note, "keep me"); XCTAssertNil(m.apps[0].skippedVersion)
+    }
+
+    func testFollowingSourceCodeDropsChoicesMadeForReleases() {
+        var d = doc([app("a")])
+        _ = LibraryEdits.setSkippedVersion("github:fake/a", "v1", in: &d, now: at(1)); _ = LibraryEdits.setAssetPattern("github:fake/a", "x", in: &d, now: at(1))
+        XCTAssertTrue(LibraryEdits.setTrackSource("github:fake/a", true, in: &d, now: at(2)))
+        XCTAssertTrue(d.apps[0].trackSource); XCTAssertNil(d.apps[0].skippedVersion); XCTAssertNil(d.apps[0].assetPattern)
+        XCTAssertFalse(LibraryEdits.setTrackSource("github:fake/a", true, in: &d, now: at(3)))
+        XCTAssertTrue(LibraryEdits.setTags("github:fake/a", " one,, two , ", in: &d, now: at(4))); XCTAssertEqual(d.apps[0].tags, "one, two")
+    }
+
+    func testANoteOnATryLaterItemWinsTheMerge() {
+        var item = TryLaterItem(); item.owner = "fake"; item.repo = "later-one"; item.savedAt = t0
+        var old = SyncDoc(); old.tryLater = [item]
+        var d = old
+        XCTAssertTrue(LibraryEdits.setTryLaterNote(item.key, " try it ", in: &d, now: at(5)))
+        XCTAssertEqual(merged(old: old, edited: d).tryLater[0].note, "try it")
+        XCTAssertTrue(LibraryEdits.setTryLaterNote(item.key, "", in: &d, now: at(6))); XCTAssertNil(d.tryLater[0].note)
+    }
 }

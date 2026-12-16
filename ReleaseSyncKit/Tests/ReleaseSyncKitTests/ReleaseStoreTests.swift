@@ -121,7 +121,7 @@ final class ReleaseStoreTests: XCTestCase {
         let summary = await store.check([target(1), CheckTarget(key: "github:o/bad", source: "github", owner: "o", repo: "bad"), target(2)], manual: true)
         XCTAssertEqual(summary.checked, 2); XCTAssertEqual(summary.failed, 1); XCTAssertEqual(summary.firstError, "o/bad wasn't found. If it's private, add a token with access in Settings.")
         let bad = await store.entry("github:o/bad")
-        XCTAssertEqual(bad?.lastError, summary.firstError); XCTAssertFalse(bad?.hasRelease ?? true)
+        XCTAssertTrue(bad?.lastError?.contains("o/bad can't be found any more") == true)
     }
 
     func testNoReleasesAtAllIsSaidPlainly() async throws {
@@ -129,7 +129,7 @@ final class ReleaseStoreTests: XCTestCase {
         let store = ReleaseStore(client: SourceClient(token: "t", send: w.send))
         _ = await store.check([target(1)], manual: true)
         let error = await store.entry("github:o/r1")?.lastError
-        XCTAssertEqual(error, "No releases have been published for this repository.")
+        XCTAssertEqual(error, "No releases have been published for this repository. You can follow its source code instead.")
     }
 
     func testAppsLeftOutOfTheLibraryAreForgottenAndEverythingIsKeptBetweenRuns() async throws {
@@ -164,5 +164,50 @@ final class ReleaseStoreTests: XCTestCase {
         async let b = store.check((1...6).map { target($0) }, manual: true)
         let (x, y) = await (a, b)
         XCTAssertEqual(x.checked + y.checked, 6, "one of them did the work; the other did nothing")
+    }
+
+    func testLookingAtOneAppLeavesTheOthersAloneAndWorksDuringAFullCheck() async throws {
+        let traffic = Traffic()
+        let store = ReleaseStore(client: SourceClient(token: "t", send: web(traffic: traffic, delay: true).send))
+        _ = await store.check((1...2).map { target($0) }, manual: true)
+        async let full = store.check((1...2).map { target($0) }, manual: true)
+        let one = await store.checkOne(target(9))
+        _ = await full
+        XCTAssertEqual(try one.get().latestTag, "v2.0.0")
+        let keys = await Set(store.all().keys)
+        XCTAssertTrue(keys.isSuperset(of: ["github:o/r1", "github:o/r2"]))
+        _ = await store.check([target(1)], keep: ["github:o/r1", "github:o/r2"], manual: true)
+        let hidden = await store.entry("github:o/r2")
+        XCTAssertNotNil(hidden, "an app that isn't checked (a hidden one) keeps what is known about it")
+        await store.reset("github:o/r1")
+        let gone = await store.entry("github:o/r1")
+        XCTAssertNil(gone)
+    }
+
+    func testAProjectThatIsGoneSaysSoAndThrowawayBuildsAreNotTheLatest() async throws {
+        let w = FakeWeb(); w.answer = { _ in reply(404) }
+        let store = ReleaseStore(client: SourceClient(token: "t", send: w.send))
+        _ = await store.checkOne(target(1))
+        let entry = await store.entry("github:o/r1")
+        XCTAssertEqual(entry?.repoMissing, true); XCTAssertTrue(entry?.lastError?.contains("can't be found any more") == true)
+        func rel(_ t: String) -> ReleaseInfo { var r = ReleaseInfo(); r.tag = t; return r }
+        XCTAssertEqual(ReleaseStore.select([rel("pr-99"), rel("v1.0")], includePrereleases: false)?.tag, "v1.0")
+        XCTAssertEqual(ReleaseStore.select([rel("pr-99")], includePrereleases: false)?.tag, "pr-99")
+    }
+
+    func testFollowingSourceCodeReadsTheNewestCommitAsARelease() async throws {
+        let w = FakeWeb()
+        w.answer = { r in
+            if r.url!.path.contains("/commits/") { return reply(200, #"{"sha":"5397c0a1b2c3d4e5f60718293a4b5c6d7e8f9012","commit":{"message":"Fix it","committer":{"date":"2026-11-10T10:00:00Z"}}}"#) }
+            return reply(200, #"{"full_name":"o/r1","name":"r1","owner":{"login":"o"},"default_branch":"trunk"}"#)
+        }
+        let store = ReleaseStore(client: SourceClient(token: "t", send: w.send))
+        var t = target(1); t.trackSource = true
+        let e = try await store.checkOne(t).get()
+        XCTAssertEqual(e.latestTag, "trunk@5397c0a"); XCTAssertEqual(e.latestNotes, "Fix it"); XCTAssertEqual(e.latestPublished, Timestamp(text: "2026-11-10T10:00:00Z"))
+        XCTAssertEqual(e.assets.first?.name, "r1-trunk-5397c0a.zip")
+        XCTAssertEqual(e.assets.first?.url, "https://github.com/o/r1/archive/5397c0a1b2c3d4e5f60718293a4b5c6d7e8f9012.zip")
+        XCTAssertEqual(e.releaseUrl, "https://github.com/o/r1/commit/5397c0a1b2c3d4e5f60718293a4b5c6d7e8f9012")
+        XCTAssertTrue(VersionUtil.isNewer("trunk@5397c0a", than: "trunk@1a2b3c4", latestDate: .now(), installedDate: .now() - Timestamp.days(1)))
     }
 }
