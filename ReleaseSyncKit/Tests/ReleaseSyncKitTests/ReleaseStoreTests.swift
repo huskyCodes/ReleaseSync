@@ -90,6 +90,18 @@ final class ReleaseStoreTests: XCTestCase {
         XCTAssertGreaterThan(traffic.peak, 1, "but not one at a time")
     }
 
+    func testACheckCanBeStopped() async throws {
+        let traffic = Traffic()
+        let store = ReleaseStore(client: SourceClient(token: "t", send: web(traffic: traffic, delay: true).send))
+        async let summary = store.check((1...200).map { target($0) }, manual: true)
+        while traffic.count < 4 { try await Task.sleep(for: .milliseconds(2)) }
+        await store.stopChecking()
+        let s = await summary
+        XCTAssertTrue(s.cancelled); XCTAssertLessThan(s.checked, 200); XCTAssertLessThan(traffic.count, 200)
+        let again = await store.check([target(900)], manual: true)
+        XCTAssertFalse(again.cancelled, "the next check runs normally"); XCTAssertEqual(again.checked, 1)
+    }
+
     func testCheckingPausesBeforeTheAllowanceRunsOut() async throws {
         let traffic = Traffic()
         let store = ReleaseStore(client: SourceClient(token: "t", send: web(traffic: traffic, remaining: 10).send))

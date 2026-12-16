@@ -134,6 +134,17 @@ final class ShellTests: XCTestCase {
         XCTAssertEqual(NSColor(Theme.accent).usingColorSpace(.sRGB), blue); XCTAssertEqual(Theme.pagePadding, roomy); XCTAssertEqual(prefs.interfaceScale, 1)
     }
 
+    func testSafetyCopiesStopAtOnceWhenTurnedOff() throws {
+        let m = AppModels.blank()
+        m.library.load()
+        let doc = try XCTUnwrap(m.library.doc)
+        m.prefs.keepSafetyCopies = false
+        try m.library.store.save(doc); try m.library.store.save(doc)
+        XCTAssertEqual(m.library.store.copies().count, 0)
+        m.library.store.makeCopyNow(doc)
+        XCTAssertEqual(m.library.store.copies().count, 1, "asked for by hand it is always made")
+    }
+
     /// Buttons that are already on the page must change colour too, not only ones drawn later.
     func testAButtonOnThePageIsRedrawnInTheNewAccent() async throws {
         let prefs = ViewPrefs(defaults: UserDefaults(suiteName: "ReleaseSyncTests-" + UUID().uuidString)!)
