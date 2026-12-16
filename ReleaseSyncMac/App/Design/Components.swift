@@ -169,7 +169,7 @@ struct Chip: View {
             .foregroundStyle(selected ? Theme.accentText : Theme.dim)
             .padding(.horizontal, 14).padding(.vertical, 7)
             .background(selected ? Theme.accentSoft : (hovering ? Theme.softHover : Theme.soft), in: Capsule())
-            .overlay(Capsule().strokeBorder(selected ? Theme.accentSoftStrong : .clear, lineWidth: 1))
+            .overlay(Capsule().inset(by: 0.5).stroke(selected ? Theme.accentSoftStrong : .clear, lineWidth: 1))      // strokeBorder leaves small ticks at the round ends
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
