@@ -61,10 +61,11 @@ struct AppModels {
         self.prefs = prefs; self.library = library; self.install = install; self.discover = discover; self.scan = scan; self.lan = lan; self.toasts = toasts; self.activity = activity
         self.nav = nav ?? Navigator()
         add = AddModel(library: library, install: install, toasts: toasts, log: activity)
-        scheduler = UpdateScheduler(library: library, install: install, prefs: prefs, log: activity)
+        scheduler = UpdateScheduler(library: library, install: install, prefs: prefs, log: activity, toasts: toasts)
         library.syncConfig = { prefs.syncConfig }
         library.checkConcurrency = { prefs.parallelChecks }
         library.thisDevice = DeviceIdentity.make(name: prefs.deviceName.isEmpty ? Host.current().localizedName : prefs.deviceName)
+        library.store.automaticCopies = { [defaults = prefs.defaults] in defaults.object(forKey: "KeepSafetyCopies") as? Bool ?? true }     // (asked for from any thread)
         add.installAfterAdding = { prefs.installAfterAdding }
         add.newAppsIncludePrereleases = { prefs.defaultPrereleases }
     }

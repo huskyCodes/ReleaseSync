@@ -3,49 +3,94 @@ import SwiftUI
 
 struct TopBar: View {
     @Environment(LibraryModel.self) private var model
-    @Environment(Toasts.self) private var toasts
     @Environment(AddModel.self) private var add
+    @Environment(Navigator.self) private var nav
+    @Environment(UpdateScheduler.self) private var scheduler
+    let sidebarHidden: Bool
+    /// Not much room: the check button shows its icon only.
+    let narrow: Bool
+    let toggleSidebar: () -> Void
     @State private var text = ""
+    @FocusState private var searching: Bool
 
-    private var buttonText: String {
-        if model.isBusy { return "Syncing…" }
-        if model.isChecking, let p = model.checkProgress { return "Checking \(p.done)/\(p.total)" }
-        return "Check for updates"
-    }
+    private var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var isRepo: Bool { RepoRef.parse(text) != nil }
 
     var body: some View {
-        HStack(spacing: 14) {
-            // the search-and-add box: a link or owner/repo shows the project; anything else searches GitHub
-            HStack(spacing: 0) {
-                Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundStyle(Theme.faint).frame(width: 46)
-                TextField("Search GitHub, or paste a repository link to add it…", text: $text)
-                    .textFieldStyle(.plain).font(.system(size: 13)).foregroundStyle(Theme.text)
-                    .onSubmit { let t = text; text = ""; Task { await add.open(t) } }
-                if !text.isEmpty { Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.faint) }.buttonStyle(.plain).padding(.trailing, 14) }
-            }
-            .frame(height: 44)
-            .background(Theme.input, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
-            .frame(maxWidth: 760)
-            .help("Search GitHub, or paste a link or owner/repo and press Return")
-
-            Spacer(minLength: 0)
-
-            Button { Task { await checkNow(model, toasts) } } label: {
-                HStack(spacing: 8) {
-                    if model.isBusy || model.isChecking { ProgressView().controlSize(.small) } else { Image(systemName: "arrow.clockwise").font(.system(size: 13, weight: .medium)) }
-                    Text(buttonText)
+        let waiting = scheduler.waiting.count
+        HStack(spacing: 0) {
+            if sidebarHidden { IconButton(symbol: "sidebar.left", help: "Show sidebar", action: toggleSidebar).padding(.trailing, 10) }
+            searchBox
+            Spacer(minLength: 14)
+            checkButton
+            if waiting > 0 {
+                Button { Task { await scheduler.updateAll() } } label: {
+                    HStack(spacing: 8) { Image(systemName: "arrow.down.to.line").font(.system(size: 13, weight: .medium)); Text("Update all (\(waiting))") }.fixedSize()
                 }
+                .buttonStyle(PrimaryButtonStyle(height: 44)).padding(.leading, 8).disabled(scheduler.isUpdatingAll)
             }
-            .buttonStyle(OutlineButtonStyle(height: 44))
-            .disabled(model.isBusy || model.isChecking)
-            .help("Check your library and your apps for changes (⌘R)")
         }
-        .padding(.horizontal, 28).padding(.top, 16).padding(.bottom, 6)
+        .padding(.horizontal, 28).padding(.top, 2).padding(.bottom, 6)
+        .titleBarPadding()
+    }
+
+    /// The search-and-add box: a link or owner/repo shows the project; anything else searches GitHub.
+    private var searchBox: some View {
+        HStack(spacing: 0) {
+            Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundStyle(Theme.faint).frame(width: 46)
+            TextField("", text: $text, prompt: Text("Search GitHub, or paste a repository link to add it…").foregroundStyle(Theme.faint))
+                .textFieldStyle(.plain).font(.system(size: 13)).foregroundStyle(Theme.text)
+                .focused($searching)
+                .onSubmit(submit)
+                .onExitCommand { if text.isEmpty { searching = false } else { text = "" } }
+                .accessibilityLabel("Search GitHub, or paste a repository link to add it")
+            Button(action: submit) {
+                HStack(spacing: 8) { Image(systemName: isRepo ? "plus" : "magnifyingglass").font(.system(size: 12, weight: .semibold)); Text(isRepo ? "Add" : "Search") }.fixedSize()
+            }
+            .buttonStyle(PrimaryButtonStyle(height: 32)).padding(6).disabled(isEmpty)
+        }
+        .frame(height: 44)
+        .background(Theme.input, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(searching ? Theme.accent : Theme.line, lineWidth: 1))
+        .frame(maxWidth: 760)
+        .contentShape(Rectangle())
+        .onTapGesture { searching = true }
+        .onChange(of: nav.searchRequests) { _, _ in searching = true }
+    }
+
+    private func submit() {
+        guard !isEmpty else { return }
+        let typed = text
+        if isRepo { text = "" }          // words stay, so a search can be changed
+        Task { await add.open(typed) }
+    }
+
+    /// Check for updates; while that runs it counts along, and pressing it stops.
+    @ViewBuilder private var checkButton: some View {
+        if model.isChecking {
+            let p = model.checkProgress
+            Button { Task { await model.cancelCheck() } } label: {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    if !narrow { Text(p.map { "Checking \($0.done)/\($0.total)" } ?? "Checking…").monospacedDigit() }
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.faint)
+                }.fixedSize()
+            }
+            .buttonStyle(OutlineButtonStyle(height: 44)).help("Stop checking").accessibilityLabel("Stop checking")
+        } else {
+            Button { Task { await scheduler.checkNow() } } label: {
+                HStack(spacing: 8) {
+                    if model.isBusy { ProgressView().controlSize(.small) } else { Image(systemName: "arrow.clockwise").font(.system(size: 13, weight: .medium)) }
+                    if !narrow { Text(model.isBusy ? "Syncing…" : "Check for updates") }
+                }.fixedSize()
+            }
+            .buttonStyle(OutlineButtonStyle(height: 44)).disabled(model.isBusy)
+            .help("Check all apps for updates (⌘R). \(scheduler.lastCheckText).").accessibilityLabel("Check for updates")
+        }
     }
 }
 
-/// The top bar's button: brings the library up to date, then looks for new releases of its apps, and says how it went.
+/// Other pages' Check button (the top bar uses `UpdateScheduler.checkNow`): brings the library up to date, then looks for new releases of its apps, and says how it went.
 @MainActor
 func checkNow(_ model: LibraryModel, _ toasts: Toasts) async {
     await syncNow(model, toasts, quiet: true)

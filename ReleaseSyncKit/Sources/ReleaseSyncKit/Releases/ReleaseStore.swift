@@ -82,6 +82,8 @@ public struct CheckSummary: Equatable, Sendable {
     public var stoppedEarly = false
     public var firstError: String?
     public var skipped = 0
+    /// The person stopped it.
+    public var cancelled = false
 }
 
 /// Remembers each tracked app's releases and checks them, politely: conditional requests (an unchanged project costs nothing against GitHub's
@@ -99,6 +101,7 @@ public actor ReleaseStore {
     private let blobs: BlobStore?
     private var loaded = false
     private var running = false
+    private var cancelled = false
 
     public init(client: SourceClient, blobs: BlobStore? = nil) { self.client = client; self.blobs = blobs }
 
@@ -193,11 +196,14 @@ public actor ReleaseStore {
     /// Checks the apps for new releases. `manual` ignores how recently an app was looked at and its saved ETag.
     /// `progress` is told how many have finished. Safe to call while another check runs: the second call does nothing.
     /// `keep` names every app in the library, so data about the ones not being checked (hidden apps, say) isn't forgotten.
+    /// Stops the check that is under way: the few requests already sent finish, the rest are not made.
+    public func stopChecking() { if running { cancelled = true } }
+
     public func check(_ targets: [CheckTarget], keep: Set<String>? = nil, manual: Bool, concurrency: Int = 4, now: Timestamp = .now(), progress: (@Sendable (Int, Int) -> Void)? = nil) async -> CheckSummary {
         await load()
         var summary = CheckSummary()
         guard !running else { return summary }
-        running = true
+        running = true; cancelled = false
         defer { running = false }
 
         // forget apps that are no longer in the library
@@ -214,7 +220,7 @@ public actor ReleaseStore {
 
         await withTaskGroup(of: (String, Result<AppRelease, Error>, Bool).self) { group in
             func launch() async -> Bool {
-                guard next < queue.count, !stop else { return false }
+                guard next < queue.count, !stop, !cancelled else { return false }
                 // a polite stop before GitHub's hourly allowance is gone
                 let rate = await client.rate
                 if rate.remaining >= 0 && rate.remaining < Self.reserve && queue[next].source == "github" {
@@ -250,6 +256,7 @@ public actor ReleaseStore {
                 _ = await launch()
             }
         }
+        summary.cancelled = cancelled
         await save()
         return summary
     }
