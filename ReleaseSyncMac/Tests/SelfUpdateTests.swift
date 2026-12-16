@@ -31,6 +31,11 @@ final class SelfUpdateTests: XCTestCase {
         XCTAssertEqual(s.offer?.page.absoluteString, "https://github.com/huskyCodes/ReleaseSync/releases/tag/v1.14.0", "never an address from the answer")
     }
 
+    func testAMacFileWithoutAVersionIsNotOffered() async throws {
+        let s = try await check([release("v1.14.0", ["ReleaseSync-Setup.exe", "ReleaseSync.dmg"])])
+        XCTAssertNil(s.offer, "the tag is the Windows app's number, so it says nothing about the Mac app")
+    }
+
     func testTheSameVersionAndPreReleasesAreNotOffered() async throws {
         var s = try await check([release("v1.14.0", ["ReleaseSync-0.1.0-macos.dmg"])]); XCTAssertNil(s.offer)
         s = try await check([release("v2.0", ["ReleaseSync-2.0-macos.dmg"], prerelease: true)]); XCTAssertNil(s.offer)

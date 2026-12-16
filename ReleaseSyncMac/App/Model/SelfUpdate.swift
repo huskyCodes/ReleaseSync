@@ -45,12 +45,12 @@ final class SelfUpdate {
         } catch { if manual { status = error.localizedDescription } }
     }
 
-    /// The newest release with a Mac file that is newer than `current`. The version comes from the file's name when it has one: the same
-    /// release also carries the Windows app, whose number may be ahead.
+    /// The newest release with a Mac file that is newer than `current`. The version comes from the file's name, never from the
+    /// tag: the same release also carries the Windows app, whose number is ahead.
     static func newest(in releases: [ReleaseInfo], than current: String) -> Offer? {
         for r in releases where !r.prerelease && !r.draft {
             guard let file = r.assets.first(where: { $0.name.lowercased().contains("releasesync") && MacAssets.looksLikeMac([$0]) }) else { continue }
-            let version = file.name.range(of: #"\d+(\.\d+)+"#, options: .regularExpression).map { String(file.name[$0]) } ?? r.tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+            guard let version = file.name.range(of: #"\d+(\.\d+)+"#, options: .regularExpression).map({ String(file.name[$0]) }) else { continue }
             guard VersionUtil.isNewer(version, than: current) else { return nil }
             return Offer(version: version, page: projectPage.appendingPathComponent("releases/tag").appendingPathComponent(r.tag))
         }
