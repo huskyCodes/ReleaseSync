@@ -38,7 +38,7 @@ struct TopBar: View {
     private var searchBox: some View {
         HStack(spacing: 0) {
             Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundStyle(Theme.faint).frame(width: 46)
-            TextField("", text: $text, prompt: Text("Search GitHub, or paste a repository link to add it…").foregroundStyle(Theme.faint))
+            TextField("", text: $text, prompt: Text(narrow ? "Search GitHub or paste a link to add it…" : "Search GitHub, or paste a repository link to add it…").foregroundStyle(Theme.faint))
                 .textFieldStyle(.plain).font(.system(size: 13)).foregroundStyle(Theme.text)
                 .focused($searching)
                 .onSubmit(submit)

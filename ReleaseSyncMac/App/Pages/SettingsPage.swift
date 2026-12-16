@@ -180,7 +180,7 @@ struct SecretField: View {
             } else { Text(title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text) }
             Text(help).font(.dim).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
-                SecureField(title, text: $text, prompt: Text(prompt)).textFieldStyle(.plain).font(.system(size: 13)).labelsHidden()
+                SecureField(title, text: $text, prompt: Text(prompt).foregroundStyle(Theme.faint)).textFieldStyle(.plain).font(.system(size: 13)).labelsHidden()
                     .padding(.horizontal, 12).frame(height: 38)
                     .background(Theme.input, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
@@ -230,9 +230,7 @@ struct SecretField: View {
 private struct GeneralSettings: View {
     @Environment(ViewPrefs.self) private var prefs
     @Environment(Toasts.self) private var toasts
-    @Environment(LoginItem.self) private var given: LoginItem?
-    @State private var own = LoginItem()
-    private var login: LoginItem { given ?? own }
+    @State private var login = LoginItem()
 
     var body: some View {
         @Bindable var prefs = prefs
@@ -298,7 +296,7 @@ private struct GitHubSettings: View {
             SecretField(title: "GitHub access token", target: SecretTarget.gitHubToken, prompt: "ghp_… or github_pat_…", saved: "A token is saved in your Keychain.", empty: "No token saved. ReleaseSync works without one.",
                         help: "Without a token GitHub allows about 60 requests per hour, enough for a handful of apps. A free personal access token raises that to 5,000 per hour, so you can track many more apps and check far more often. It needs no special permissions for public repositories. Your token is kept in your Mac's Keychain, never in ReleaseSync's files, and it is only ever sent to api.github.com.",
                         link: ("Create a token on GitHub", URL(string: "https://github.com/settings/tokens")!),
-                        symbol: "lock", subtitle: RateCard.text(model.meter.status, login: prefs.gitHubLogin, hasToken: hasToken),
+                        symbol: "lock", subtitle: RateCard.text(model.meter.status, login: prefs.gitHubLogin, hasToken: hasToken || model.meter.status.limit > 60),
                         buttonTitle: "Verify & save", removeTitle: "Remove saved token",
                         check: { token in
                             let r = await GitHubToken.verify(token)
