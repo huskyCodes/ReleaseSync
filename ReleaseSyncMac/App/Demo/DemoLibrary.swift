@@ -97,11 +97,27 @@ enum DemoLibrary {
                 "github:fake-labs/disk-peek": rec("github:fake-labs/disk-peek", "v3.1.0", days: 40)]
     }
 
-    /// Made-up apps "found on this Mac" for the Scan page.
+    /// Made-up apps "found on this Mac" for the Scan page: linked, guessed at, in the library already, and unknown.
     static func scan() -> [ScanModel.Row] {
-        [ScanModel.Row(app: ScannedApp(name: "Pixel Player", bundleId: "example.pixel", version: "2.3.0", path: "/Applications/Pixel Player.app"), match: .library(key: "github:example-org/pixel-player")),
-         ScanModel.Row(app: ScannedApp(name: "Calm Timer", bundleId: "example.calm", version: "1.4", path: "/Applications/Calm Timer.app"), match: AppMatcher.repo(inFeed: "https://github.com/example-org/calm-timer/releases.atom").map { .feed($0) }),
-         ScanModel.Row(app: ScannedApp(name: "Paint Pad", bundleId: "example.paint", version: "3.0", path: "/Applications/Paint Pad.app"), match: nil)]
+        func app(_ name: String, _ version: String?, store: Bool = false) -> ScannedApp { ScannedApp(name: name, bundleId: "example." + name.lowercased().filter(\.isLetter), version: version, path: "/Applications/\(name).app", fromAppStore: store) }
+        func info(_ owner: String, _ repo: String, _ stars: Int, _ text: String, source: String = "github") -> RepoInfo {
+            var i = RepoInfo(); i.source = source; i.ownerLogin = owner; i.name = repo; i.fullName = owner + "/" + repo; i.stars = stars; i.description = text; return i
+        }
+        func row(_ a: ScannedApp, _ kind: ScanModel.Kind?, _ i: RepoInfo? = nil, latest: String? = nil, selected: Bool = false, note: String? = nil) -> ScanModel.Row {
+            var r = ScanModel.Row(app: a, kind: kind, ref: i.map { RepoRef(source: $0.source, owner: $0.ownerLogin, repo: $0.name) }, info: i)
+            if let latest { var x = ReleaseInfo(); x.tag = latest; r.releases = [x] }
+            r.selected = selected; r.note = note
+            return r
+        }
+        return [
+            row(app("Calm Timer", "1.4"), .app, info("example-org", "calm-timer", 2_300, "A quiet timer for the menu bar."), latest: "v1.6.0", selected: true),
+            row(app("Window Tidy", "0.80"), .known, info("sample-dev", "window-tidy", 25_400, "Move and resize windows with keyboard shortcuts or by dragging them to the edges of the screen."), latest: "v0.80", selected: true),
+            row(app("Tile Puzzle", "0.7.1"), .library, info("sample-dev", "tile-puzzle", 0, "A relaxing tile puzzle with hand-made levels.", source: "codeberg")),
+            row(app("Pixel Player", "2.3.0"), .library, info("example-org", "pixel-player", 12_400, "A small, fast media player for video and audio.")),
+            row(app("Sound Shelf", "5.2"), .likely, info("demo-studio", "soundshelf", 1_800, "Keeps your sound effects in one place.")),
+            row(app("Apollo Notes", "3.1"), .possible, info("fake-labs", "apollo-notes", 410, "Notes that live next to your calendar.")),
+            row(app("Paint Pad", "3.0"), nil), row(app("Ledger Lite", "11.0.4"), nil, note: "No match found on GitHub"), row(app("Photo Corner", nil), nil), row(app("Shop Helper", "2.0", store: true), nil),
+        ]
     }
 
     /// Made-up things that "happened", for the Activity page.

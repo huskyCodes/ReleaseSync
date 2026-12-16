@@ -45,6 +45,16 @@ final class ViewPrefs {
     var notifyOfUpdates = true { didSet { save("NotifyOfUpdates", notifyOfUpdates) } }
     var discoverIntroSeen = false { didSet { save("DiscoverIntroSeen", discoverIntroSeen) } }
 
+    // Scan
+    /// Folders to look for apps in, besides the usual ones.
+    var scanFolders: [String] = [] { didSet { save("ScanFolders", scanFolders) } }
+    /// Leave App Store apps and those of big companies out of the list of other apps.
+    var scanHideUnlikely = true { didSet { save("ScanHideUnlikely", scanHideUnlikely) } }
+    /// Which project an app comes from, as the person confirmed it: the app's identifier to "github owner/repo".
+    var scanLinks: [String: String] = [:] { didSet { save("ScanLinks", scanLinks) } }
+    /// Projects (their library keys) the person said an app does not come from.
+    var scanDismissed: [String: [String]] = [:] { didSet { save("ScanDismissed", scanDismissed) } }
+
     // General
     /// Show ReleaseSync's icon in the menu bar, with the number of updates waiting.
     var showMenuBar = true { didSet { save("ShowMenuBar", showMenuBar) } }
@@ -134,6 +144,8 @@ final class ViewPrefs {
         backupFolder = defaults.string(forKey: "BackupFolder") ?? ""; backupEveryDays = [0, 1, 7].contains(defaults.object(forKey: "BackupEveryDays") as? Int ?? 0) ? (defaults.object(forKey: "BackupEveryDays") as? Int ?? 0) : 0
         backupKeep = number("BackupKeep", 10, 1...100)
         lastBackup = (defaults.object(forKey: "LastBackup") as? Double).flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil }
+        scanFolders = defaults.stringArray(forKey: "ScanFolders") ?? []; scanHideUnlikely = flag("ScanHideUnlikely", true)
+        scanLinks = defaults.dictionary(forKey: "ScanLinks") as? [String: String] ?? [:]; scanDismissed = defaults.dictionary(forKey: "ScanDismissed") as? [String: [String]] ?? [:]
         MacAssets.Arch.override = Self.arch(preferredArch)
         loading = false
     }
@@ -144,7 +156,7 @@ final class ViewPrefs {
 
     /// Puts every preference back to how a new install has it. (The library, the token and the sync setup are not touched.)
     func resetPreferences() {
-        let keep = ["SyncMode", "SyncFolder", "SyncGistId", "DeviceName", "DeviceId", "BackupFolder", "LanPairs", "FindMyDevices", "UpdatesTold"]
+        let keep = ["SyncMode", "SyncFolder", "SyncGistId", "DeviceName", "DeviceId", "BackupFolder", "LanPairs", "FindMyDevices", "UpdatesTold", "ScanLinks", "ScanDismissed"]
         for key in defaults.dictionaryRepresentation().keys where !keep.contains(key) && !key.hasPrefix("Apple") && !key.hasPrefix("NS") { defaults.removeObject(forKey: key) }
         let fresh = ViewPrefs(defaults: defaults)
         loading = true
@@ -157,6 +169,7 @@ final class ViewPrefs {
         preferredArch = fresh.preferredArch; backupsKept = fresh.backupsKept; installFolder = fresh.installFolder; downloadFolder = fresh.downloadFolder
         keepDownloads = fresh.keepDownloads; markDownloaded = fresh.markDownloaded; verifyDownloads = fresh.verifyDownloads; useVirusTotal = fresh.useVirusTotal
         safetyHints = fresh.safetyHints; reduceMotion = fresh.reduceMotion; backupEveryDays = fresh.backupEveryDays; backupKeep = fresh.backupKeep
+        scanFolders = fresh.scanFolders; scanHideUnlikely = fresh.scanHideUnlikely
         loading = false
     }
 
