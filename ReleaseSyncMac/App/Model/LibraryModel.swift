@@ -249,6 +249,9 @@ final class LibraryModel {
         return summary
     }
 
+    /// Stops the check that is under way.
+    func cancelCheck() async { await releaseStore.stopChecking() }
+
     private static func target(_ a: SyncApp) -> CheckTarget {
         CheckTarget(key: a.key, source: a.source, owner: a.owner, repo: a.repo, includePrereleases: a.includePrereleases, trackSource: a.trackSource)
     }

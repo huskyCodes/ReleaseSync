@@ -5,57 +5,70 @@ import SwiftUI
 struct RootView: View {
     @Environment(LibraryModel.self) private var model
     @Environment(ViewPrefs.self) private var prefs
-    @Environment(Toasts.self) private var toasts
     @Environment(Navigator.self) private var nav
-    @Environment(InstallModel.self) private var install
-    @Environment(UpdateScheduler.self) private var scheduler
+    /// In a small window the sidebar shows icons only, until the person opens it there.
+    @State private var openedWhileSmall = false
+
+    static let compactBelow: CGFloat = 980, narrowBelow: CGFloat = 1180
 
     var body: some View {
-        NavigationSplitView {
-            Sidebar()
-                .navigationSplitViewColumnWidth(min: 220, ideal: 252, max: 300)
-        } detail: {
+        GeometryReader { space in
+            let small = space.size.width < Self.compactBelow
+            let compact = small ? !openedWhileSmall : prefs.sidebarCollapsed
+            let toggle = { if small { openedWhileSmall.toggle() } else { prefs.sidebarCollapsed.toggle() } }
             ZStack(alignment: .trailing) {
-                VStack(spacing: 0) {
-                    TopBar()
-                    PageHost(page: nav.page)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                HStack(spacing: 0) {
+                    Sidebar(compact: compact, toggle: toggle)
+                        .frame(width: compact ? 76 : 252)
+                        .background(Theme.surface.ignoresSafeArea())
+                        .overlay(alignment: .trailing) { Rectangle().fill(Theme.line).frame(width: 1).ignoresSafeArea() }
+                    VStack(spacing: 0) {
+                        TopBar(sidebarHidden: compact, narrow: space.size.width < Self.narrowBelow, toggleSidebar: toggle)
+                        PageHost(page: nav.page).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .frame(maxWidth: .infinity)
                 }
-                .background(Theme.bg)
+                .animation(Theme.motion(.easeOut(duration: 0.18)), value: compact)
 
                 if let app = nav.drawerApp {
                     Theme.scrim.ignoresSafeArea().onTapGesture { nav.closeDrawer() }.transition(.opacity)
                     DetailDrawer(app: app, close: { nav.closeDrawer() })
+                        .titleBarPadding()
                         .frame(width: 440)
-                        .background(Theme.surface)
-                        .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 1) }
+                        .background(Theme.surface.ignoresSafeArea())
+                        .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 1).ignoresSafeArea() }
                         .shadow(color: .black.opacity(0.35), radius: 24)
                         .transition(.move(edge: .trailing))
                 }
                 ToastStack()
             }
-            .animation(prefs.reduceMotion ? nil : .easeOut(duration: 0.2), value: nav.drawerApp?.key)
-            .navigationTitle("ReleaseSync")
-            .navigationSubtitle(nav.page.title)
+            .animation(Theme.motion(.easeOut(duration: 0.22)), value: nav.drawerApp?.key)
+            .onChange(of: small) { _, _ in openedWhileSmall = false }
         }
+        .background(Theme.bg.ignoresSafeArea())
         .background(escapeToClose)
-        .task {
-            model.load()
-            await model.loadCachedReleases()
-            await install.load(releases: model.releases)
-            await scheduler.begin()
-        }
+        .tint(Theme.accent)
+        .task { model.load() }
         .installQuestions()
         .projectSheets()
         .appPrompts()
         .onChange(of: model.doc?.apps.map(\.key)) { _, keys in if let d = nav.drawerApp, keys?.contains(d.key) != true { nav.closeDrawer() } }
-        .frame(minWidth: 820, minHeight: 520)
     }
 
-    /// Esc closes the details drawer.
+    /// Esc closes the details drawer. (With no drawer open the key is left to whatever has the keyboard.)
     private var escapeToClose: some View {
-        Button("") { nav.closeDrawer() }.keyboardShortcut(.escape, modifiers: []).opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
+        Button("") { nav.closeDrawer() }.keyboardShortcut(.escape, modifiers: []).opacity(0).frame(width: 0, height: 0).accessibilityHidden(true).disabled(nav.drawerApp == nil)
     }
+}
+
+private struct TitleBarPadding: ViewModifier {
+    @Environment(\.titleBarHeight) private var height
+    func body(content: Content) -> some View { content.padding(.top, height) }
+}
+
+extension View {
+    /// Keeps clear of the window's three buttons.
+    func titleBarPadding() -> some View { modifier(TitleBarPadding()) }
 }
 
 struct PageHost: View {

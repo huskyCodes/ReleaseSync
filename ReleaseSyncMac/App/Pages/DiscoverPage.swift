@@ -73,7 +73,7 @@ struct DiscoverPage: View {
         HStack(alignment: .top, spacing: 10) {
             RateBadge(status: model.meter.status)
             IconButton(symbol: "questionmark.circle", help: "How Discover uses your GitHub requests", size: 36) { showHelp.toggle() }
-                .popover(isPresented: $showHelp, arrowEdge: .bottom) { RequestsHelp(hasToken: discover.hasToken) { showHelp = false; nav.show(.settings) } }
+                .popover(isPresented: $showHelp, arrowEdge: .bottom) { RequestsHelp(hasToken: discover.hasToken) { showHelp = false; nav.showSettings(.github) } }
             if browsing {
                 Button { showSaved.toggle() } label: {
                     HStack(spacing: 8) {
@@ -219,7 +219,7 @@ struct DiscoverPage: View {
 
     @ViewBuilder private var nudgeButtons: some View {
         Link("Create a free token", destination: TokenButtons.page).buttonStyle(OutlineButtonStyle(height: 30))
-        Button("Add it") { nav.show(.settings) }.buttonStyle(OutlineButtonStyle(height: 30)).help("Opens Settings. The token goes in the GitHub section.")
+        Button("Add it") { nav.showSettings(.github) }.buttonStyle(OutlineButtonStyle(height: 30)).help("Opens Settings, where the token goes")
     }
 
     private var nudgeClose: some View { IconButton(symbol: "xmark", help: "Not now") { nudgeDismissed = true } }
@@ -237,7 +237,7 @@ struct DiscoverPage: View {
             if !discover.hasToken {
                 HStack(spacing: 10) {
                     Link("Create a free token", destination: TokenButtons.page).buttonStyle(OutlineButtonStyle())
-                    Button("I have one, add it") { nav.show(.settings) }.buttonStyle(OutlineButtonStyle())
+                    Button("I have one, add it") { nav.showSettings(.github) }.buttonStyle(OutlineButtonStyle())
                     Text("Free, takes a minute, needs no special permissions.").font(.faint).foregroundStyle(Theme.faint)
                 }.padding(.top, 4)
             }

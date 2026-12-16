@@ -62,7 +62,7 @@ struct TokenButtons: View {
     @Environment(Navigator.self) private var nav
     var body: some View {
         Link("Create a free token", destination: TokenButtons.page).buttonStyle(OutlineButtonStyle())
-        Button("Open Settings") { add.close(); details.close(); nav.show(.settings) }.buttonStyle(PrimaryButtonStyle()).help("The token goes in the GitHub section")
+        Button("Open Settings") { add.close(); details.close(); nav.showSettings(.github) }.buttonStyle(PrimaryButtonStyle()).help("Opens the GitHub section, where the token goes")
     }
 }
 

@@ -23,7 +23,7 @@ struct ClickableCard<Content: View>: View {
 
     var body: some View {
         content()
-            .card(radius: radius, padding: padding, hovering: hovering)
+            .card(radius: radius, padding: Theme.density(padding), hovering: hovering)
             .opacity(dimmed ? 0.6 : 1)
             .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
             .onHover { hovering = $0 }
@@ -86,7 +86,7 @@ struct Avatar: View {
         .task(id: url) {
             guard let url else { picture = nil; return }
             let image = await AvatarCache.shared.image(for: url)
-            withAnimation(.easeOut(duration: 0.15)) { picture = image }
+            withAnimation(Theme.motion(.easeOut(duration: 0.15))) { picture = image }
         }
         .accessibilityHidden(true)
     }
@@ -141,9 +141,9 @@ struct Pill: View {
             if let symbol { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)) }
             Text(text).lineLimit(1)
         }
-        .font(.system(size: 11, weight: .semibold))
+        .font(.system(size: Theme.look.compact ? 10.5 : 11, weight: .semibold))
         .foregroundStyle(foreground)
-        .padding(.horizontal, 9).padding(.vertical, 3)
+        .padding(.horizontal, Theme.look.compact ? 7 : 9).padding(.vertical, Theme.look.compact ? 1 : 3)
         .background(background, in: Capsule())
     }
 }
@@ -195,7 +195,7 @@ struct PrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(Theme.onAccent)
             .padding(.horizontal, 14)
             .frame(minHeight: height)
             .background(configuration.isPressed ? Theme.accentHover : Theme.accent, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -218,6 +218,22 @@ struct OutlineButtonStyle: ButtonStyle {
             .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
             .opacity(enabled ? 1 : 0.5)
             .onHover { hovering = $0 }
+    }
+}
+
+/// For what removes or resets something (Windows `DangerButton`).
+struct DangerButtonStyle: ButtonStyle {
+    var height: CGFloat = Theme.buttonHeight
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(Theme.danger)
+            .padding(.horizontal, 14)
+            .frame(minHeight: height)
+            .background(Theme.dangerSoft, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.5)
     }
 }
 
@@ -290,7 +306,7 @@ struct SearchBox: View {
             Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(Theme.faint)
             TextField(prompt, text: $text).textFieldStyle(.plain).font(.system(size: 13))
             if !text.isEmpty {
-                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.faint) }.buttonStyle(.plain).help("Clear")
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.faint) }.buttonStyle(.plain).help("Clear").accessibilityLabel("Clear")
             }
         }
         .padding(.horizontal, 12)
@@ -322,7 +338,7 @@ struct SectionHeader: View {
     @Binding var open: Bool
 
     var body: some View {
-        Button { withAnimation(.easeOut(duration: 0.15)) { open.toggle() } } label: {
+        Button { withAnimation(Theme.motion(.easeOut(duration: 0.15))) { open.toggle() } } label: {
             HStack(spacing: 10) {
                 Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.faint)
                     .rotationEffect(.degrees(open ? 0 : -90)).frame(width: 12)

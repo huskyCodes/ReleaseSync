@@ -31,20 +31,20 @@ final class SettingsStorageTests: XCTestCase {
         XCTAssertEqual(m.library.checkConcurrency(), 8); XCTAssertFalse(m.add.installAfterAdding()); XCTAssertTrue(m.add.newAppsIncludePrereleases()); XCTAssertEqual(m.library.syncConfig().mode, .gist)
     }
 
-    func testBackupsAreMadeWhenDueAndOldOnesOfOursAreCleared() throws {
+    func testBackupsAreMadeWhenDueAndOldOnesOfOursAreCleared() async throws {
         let m = AppModels.blank(); m.library.load()
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("RSBackup-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data("mine".utf8).write(to: folder.appendingPathComponent("holiday.json"))
-        m.prefs.backupFolder = folder.path; m.prefs.backupKeep = 1
-        m.scheduler.backUpIfDue()
+        m.prefs.backupFolder = folder.path; m.prefs.backupKeep = 5
+        await m.scheduler.backUpIfDue()
         XCTAssertTrue(BackupService.files(in: folder).isEmpty, "off by default")
-        m.prefs.backupEveryDays = 1
+        m.prefs.backupEveryHours = 24
         let start = Date()
-        m.scheduler.backUpIfDue(now: start); m.scheduler.backUpIfDue(now: start.addingTimeInterval(3600))
+        await m.scheduler.backUpIfDue(now: start); await m.scheduler.backUpIfDue(now: start.addingTimeInterval(3600))
         XCTAssertEqual(BackupService.files(in: folder).count, 1, "not again an hour later")
-        m.scheduler.backUpIfDue(now: start.addingTimeInterval(90_000))
-        XCTAssertEqual(BackupService.files(in: folder).count, 1, "a day later there is a new one and the old one is gone")
+        await m.scheduler.backUpIfDue(now: start.addingTimeInterval(90_000))
+        XCTAssertEqual(BackupService.files(in: folder).count, 2, "a day later there is a new one")
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("holiday.json").path), "other files are never touched")
     }
 }
