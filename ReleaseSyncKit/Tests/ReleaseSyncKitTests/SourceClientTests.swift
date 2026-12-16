@@ -154,4 +154,105 @@ final class SourceClientTests: XCTestCase {
         do { _ = try await SourceClient(send: broken.send).releases(source: "forgejo:git.example.test", owner: "a", repo: "b", etag: nil); XCTFail() }
         catch let e as SourceError { XCTAssertEqual(e.message, "git.example.test returned an error (503).") }
     }
+
+    // MARK: self-hosted sites, people, stars and what was just read
+
+    func testASelfHostedSiteIsIdentifiedWithoutSendingTheToken() async throws {
+        let web = FakeWeb()
+        web.answer = { r in
+            switch (r.url!.host!, r.url!.path(percentEncoded: true)) {
+            case ("git.example.test", "/api/v1/repos/team/tool"): return reply(200, #"{"name":"tool"}"#)
+            case ("code.example.test", "/api/v4/projects/a%2Fb%2Ftool"): return reply(200, #"{"path":"tool"}"#)
+            case ("blog.example.test", _): return reply(200, "<html>hello</html>")
+            default: return reply(404)
+            }
+        }
+        let client = SourceClient(token: token, send: web.send)
+        let forgejo = try await client.resolve(XCTUnwrap(RepoRef.parse("https://git.example.test/team/tool/releases")))
+        XCTAssertEqual(forgejo.source, "forgejo:git.example.test"); XCTAssertEqual(forgejo.owner, "team"); XCTAssertEqual(forgejo.repo, "tool")
+        let gitlab = try await client.resolve(XCTUnwrap(RepoRef.parse("https://code.example.test/a/b/tool")))
+        XCTAssertEqual(gitlab.source, "gitlab:code.example.test"); XCTAssertEqual(gitlab.owner, "a/b"); XCTAssertEqual(gitlab.repo, "tool")
+        do { _ = try await client.resolve(XCTUnwrap(RepoRef.parse("https://blog.example.test/2026/post"))); XCTFail("a web page isn't a project") }
+        catch let e as SourceError { XCTAssertTrue(e.message.hasPrefix("ReleaseSync couldn't find a project at that address."), e.message) }
+        XCTAssertTrue(web.requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == nil })
+        let known = RepoRef(source: "github", owner: "a", repo: "b"), before = web.requests.count
+        let same = try await client.resolve(known)
+        XCTAssertEqual(same, known); XCTAssertEqual(web.requests.count, before, "nothing to find out")
+    }
+
+    func testASiteThatIsDownOrOddlyNamedGivesAPlainMessage() async throws {
+        let down = SourceClient(send: { _ in throw URLError(.cannotFindHost) })
+        do { _ = try await down.resolve(RepoRef(source: "unknown:git.example.test", owner: "a", repo: "b")); XCTFail() }
+        catch let e as SourceError { XCTAssertEqual(e.message, "Can't reach git.example.test. Check the address and your internet connection.") }
+        let slow = SourceClient(send: { _ in throw URLError(.timedOut) })
+        do { _ = try await slow.resolve(RepoRef(source: "unknown:git.example.test", owner: "a", repo: "b")); XCTFail() }
+        catch let e as SourceError { XCTAssertEqual(e.message, "git.example.test took too long to respond.") }
+        let web = FakeWeb(), client = SourceClient(send: web.send)
+        do { _ = try await client.resolve(RepoRef(source: "unknown:192.168.0.1", owner: "a", repo: "b")); XCTFail() } catch is SourceError {}
+        XCTAssertTrue(web.requests.isEmpty)
+    }
+
+    func testASearchPageSaysHowManyThereAre() async throws {
+        let web = FakeWeb()
+        web.answer = { _ in reply(200, #"{"total_count":812,"items":[{"full_name":"o/a","name":"a","owner":{"login":"o"}}]}"#, headers: ["x-ratelimit-resource": "search"]) }
+        let client = SourceClient(send: web.send)
+        let found = try await client.searchPage("media & player", page: 2)
+        XCTAssertEqual(found.total, 812); XCTAssertEqual(found.items.map(\.fullName), ["o/a"])
+        XCTAssertEqual(web.requests[0].url?.absoluteString, "https://api.github.com/search/repositories?q=media%20%26%20player&per_page=24&page=2")
+        _ = try await client.searchPage("x", sort: "stars", page: 1)
+        XCTAssertTrue(web.requests[1].url!.absoluteString.hasSuffix("&page=1&sort=stars&order=desc"))
+    }
+
+    func testPeopleAreAskedAboutOnce() async throws {
+        let web = FakeWeb()
+        web.answer = { _ in reply(200, #"{"login":"example-org","name":"Example","type":"Organization","public_repos":12,"followers":340,"location":"Nowhere","created_at":"2020-01-01T00:00:00Z"}"#) }
+        let client = SourceClient(send: web.send)
+        let u = try await client.user("example-org")
+        XCTAssertEqual(u.displayName, "Example"); XCTAssertTrue(u.isOrganization); XCTAssertEqual(u.publicRepos, 12); XCTAssertEqual(u.followers, 340)
+        _ = try await client.user("Example-Org")
+        XCTAssertEqual(web.requests.count, 1)
+    }
+
+    func testStarsAreReadWithTheirDatesAndWithoutAToken() async throws {
+        let web = FakeWeb()
+        web.answer = { _ in reply(200, #"[{"starred_at":"2026-02-01T00:00:00Z","repo":{"full_name":"o/a","name":"a","owner":{"login":"o"}}}]"#) }
+        let client = SourceClient(send: web.send)
+        let stars = try await client.starred("someone", page: 1)
+        XCTAssertEqual(stars.map(\.repo.fullName), ["o/a"]); XCTAssertEqual(stars[0].at?.text.prefix(10), "2026-02-01")
+        XCTAssertEqual(web.requests[0].value(forHTTPHeaderField: "Accept"), "application/vnd.github.star+json")
+        XCTAssertEqual(web.requests[0].url?.absoluteString, "https://api.github.com/users/someone/starred?per_page=100&page=1")
+    }
+
+    func testAReadmeIsReadAsWrittenAndMissingOnesAreNil() async throws {
+        let web = FakeWeb()
+        web.answer = { r in r.url!.path.contains("/none/") ? reply(404) : reply(200, "# Hello") }
+        let client = SourceClient(send: web.send)
+        let text = try await client.readme(owner: "o", repo: "a"), none = try await client.readme(owner: "o", repo: "none")
+        XCTAssertEqual(text, "# Hello"); XCTAssertNil(none)
+        XCTAssertEqual(web.requests[0].value(forHTTPHeaderField: "Accept"), "application/vnd.github.raw+json")
+        _ = try await client.readme(owner: "o", repo: "a"); _ = try await client.readme(owner: "o", repo: "none")
+        XCTAssertEqual(web.requests.count, 2, "both answers are remembered")
+    }
+
+    func testWhatWasJustReadIsNotAskedForAgain() async throws {
+        final class Clock: @unchecked Sendable { var now = Date(timeIntervalSince1970: 1_800_000_000) }
+        let web = FakeWeb(), clock = Clock()
+        web.answer = { r in r.url!.path.hasSuffix("/releases") ? reply(200, #"[{"tag_name":"v1"}]"#) : reply(200, #"{"full_name":"o/a","name":"a","owner":{"login":"o"}}"#) }
+        let client = SourceClient(send: web.send, now: { clock.now })
+        let info = try await client.recentRepo(source: "github", owner: "o", repo: "a")
+        _ = try await client.recentReleases(source: "github", owner: "o", repo: "a")
+        _ = try await client.recentReleases(source: "github", owner: "O", repo: "A")
+        XCTAssertEqual(web.requests.count, 2)
+
+        await client.reuseOnce(info)
+        _ = try await client.repo(source: "github", owner: "o", repo: "a")
+        let same = try await client.releases(source: "github", owner: "o", repo: "a", etag: nil)
+        XCTAssertEqual(same.releases.map(\.tag), ["v1"]); XCTAssertEqual(web.requests.count, 2, "the check right after adding costs nothing")
+        _ = try await client.releases(source: "github", owner: "o", repo: "a", etag: nil)
+        XCTAssertEqual(web.requests.count, 3, "but the next one really asks")
+
+        clock.now += 700
+        _ = try await client.recentReleases(source: "github", owner: "o", repo: "a")
+        XCTAssertEqual(web.requests.count, 4, "ten minutes later it is looked up again")
+    }
 }

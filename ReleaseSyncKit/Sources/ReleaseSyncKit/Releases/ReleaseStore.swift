@@ -123,7 +123,8 @@ public actor ReleaseStore {
 
     // MARK: checking
 
-    static func select(_ releases: [ReleaseInfo], includePrereleases: Bool) -> ReleaseInfo? {
+    /// The release to treat as the latest one.
+    public static func select(_ releases: [ReleaseInfo], includePrereleases: Bool) -> ReleaseInfo? {
         let usable = releases.filter { !$0.draft && (includePrereleases || !$0.prerelease) }
         return usable.first { !VersionUtil.isOneOff($0.tag) } ?? usable.first       // a throwaway build of work in progress isn't what people mean by the latest version
     }

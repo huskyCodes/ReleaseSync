@@ -32,6 +32,9 @@ public actor SourceClient {
     private let sleep: @Sendable (TimeInterval) async throws -> Void
     private var searchTokens = -1.0
     private var searchStamp = Date.distantPast
+    private var recent: [String: Recent] = [:]
+    private var reuse = Set<String>()
+    private var users: [String: UserInfo] = [:]
 
     public init(token: String? = nil, send: @escaping HTTPSend = HTTP.live,
                 now: @escaping @Sendable () -> Date = { Date() }, sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
@@ -74,21 +77,94 @@ public actor SourceClient {
     // MARK: public reads
 
     public func repo(source: String, owner: String, repo: String) async throws -> RepoInfo {
+        let key = SyncApp.makeKey(source: source, owner: owner, repo: repo)
+        if reuse.remove("repo|" + key) != nil, let info = fresh(key)?.info { return info }
         let (kind, host) = Self.split(source)
+        let info: RepoInfo
         switch kind {
-        case .github: return try await githubRepo(owner, repo)
-        case .gitlab: return try await gitlabRepo(host, owner, repo)
-        case .forgejo: return try await forgejoRepo(host, owner, repo, source: source)
+        case .github: info = try await githubRepo(owner, repo)
+        case .gitlab: info = try await gitlabRepo(host, owner, repo)
+        case .forgejo: info = try await forgejoRepo(host, owner, repo, source: source)
         }
+        remember(key) { $0.info = info }
+        return info
     }
 
     public func releases(source: String, owner: String, repo: String, etag: String?) async throws -> ReleaseResult {
+        let key = SyncApp.makeKey(source: source, owner: owner, repo: repo)
+        if reuse.remove("releases|" + key) != nil, let result = fresh(key)?.releases { return result }
         let (kind, host) = Self.split(source)
+        let result: ReleaseResult
         switch kind {
-        case .github: return try await githubReleases(owner, repo, etag)
-        case .gitlab: return try await gitlabReleases(host, owner, repo, etag)
-        case .forgejo: return try await forgejoReleases(host, owner, repo, etag)
+        case .github: result = try await githubReleases(owner, repo, etag)
+        case .gitlab: result = try await gitlabReleases(host, owner, repo, etag)
+        case .forgejo: result = try await forgejoReleases(host, owner, repo, etag)
         }
+        if !result.notModified { remember(key) { $0.releases = result } }
+        return result
+    }
+
+    // MARK: what was just read (so looking at a project, then adding it, doesn't ask twice)
+
+    private struct Recent { var at: Date; var info: RepoInfo?; var releases: ReleaseResult?; var readme: String? }
+    static let recentLife: TimeInterval = 600
+
+    private func fresh(_ key: String) -> Recent? { recent[key].flatMap { now().timeIntervalSince($0.at) < Self.recentLife ? $0 : nil } }
+
+    private func remember(_ key: String, _ change: (inout Recent) -> Void) {
+        var r = fresh(key) ?? Recent(at: now())
+        change(&r)
+        recent[key] = r
+        if recent.count > 60, let oldest = recent.min(by: { $0.value.at < $1.value.at })?.key { recent[oldest] = nil }
+    }
+
+    /// The same as `repo`, answered from what was read in the last ten minutes when there is something.
+    public func recentRepo(source: String, owner: String, repo: String) async throws -> RepoInfo {
+        if let info = fresh(SyncApp.makeKey(source: source, owner: owner, repo: repo))?.info { return info }
+        return try await self.repo(source: source, owner: owner, repo: repo)
+    }
+
+    /// The same as `releases`, answered from what was read in the last ten minutes when there is something.
+    public func recentReleases(source: String, owner: String, repo: String) async throws -> ReleaseResult {
+        if let result = fresh(SyncApp.makeKey(source: source, owner: owner, repo: repo))?.releases { return result }
+        return try await releases(source: source, owner: owner, repo: repo, etag: nil)
+    }
+
+    /// The next look at this project uses what was read a moment ago: it is being added, and its details are already here.
+    public func reuseOnce(_ info: RepoInfo) {
+        let key = SyncApp.makeKey(source: info.source, owner: info.ownerLogin, repo: info.name)
+        remember(key) { $0.info = info }
+        reuse.insert("repo|" + key)
+        if fresh(key)?.releases != nil { reuse.insert("releases|" + key) }
+    }
+
+    /// Finds out what kind of site an `unknown:host` address is: Forgejo/Gitea or GitLab. No token is ever sent. Other addresses come back unchanged.
+    public func resolve(_ ref: RepoRef) async throws -> RepoRef {
+        guard ref.source.hasPrefix("unknown:") else { return ref }
+        let host = String(ref.source.dropFirst(8))
+        try usable(host)
+        func ask(_ path: String) async throws -> Bool {
+            guard let u = URL(string: "https://\(host)/\(path)") else { return false }
+            var r = URLRequest(url: u)
+            r.timeoutInterval = 20
+            r.setValue("ReleaseSync/1.0", forHTTPHeaderField: "User-Agent"); r.setValue("application/json", forHTTPHeaderField: "Accept")
+            let reply = try await send(r)
+            // a site that answers every address with a web page isn't one of these
+            guard (200..<300).contains(reply.status), let v = try? json(reply), case .object = v else { return false }
+            return true
+        }
+        do {
+            if try await ask("api/v1/repos/\(Self.escaped(ref.owner))/\(Self.escaped(ref.repo))") { return RepoRef(source: "forgejo:" + host, owner: ref.owner, repo: ref.repo) }
+        } catch let e as URLError where e.code == .timedOut { throw SourceError("\(host) took too long to respond.") }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw SourceError("Can't reach \(host). Check the address and your internet connection.") }
+        let path = ref.fullPath ?? "\(ref.owner)/\(ref.repo)"
+        if (try? await ask("api/v4/projects/\(Self.escaped(path))")) == true {
+            let parts = path.split(separator: "/").map(String.init)
+            return RepoRef(source: "gitlab:" + host, owner: parts.dropLast().joined(separator: "/"), repo: parts.last ?? ref.repo, fullPath: path)
+        }
+        try Task.checkCancellation()
+        throw SourceError("ReleaseSync couldn't find a project at that address. It can read GitHub, GitLab, Codeberg and self-hosted Forgejo/Gitea or GitLab sites.", status: 404)
     }
 
     /// The project's source code as if it were a release: the newest commit on its main branch, with the code as one .zip to download. Its version
@@ -158,6 +234,49 @@ public actor SourceClient {
         return items.map(RepoInfo.init(github:))
     }
 
+    /// One page of a search the person typed, and how many projects match in all. No `sort` means GitHub's own best match.
+    public func searchPage(_ query: String, sort: String? = nil, page: Int, perPage: Int = 24) async throws -> (items: [RepoInfo], total: Int) {
+        try await takeSearch()
+        let order = sort.map { "&sort=\(Self.escaped($0))&order=desc" } ?? ""
+        let v = try json(try await githubGet("search/repositories?q=\(Self.escaped(query))&per_page=\(perPage)&page=\(page)\(order)", what: "That search"))
+        guard case .array(let items)? = try v.member("items") else { return ([], 0) }
+        return (items.map(RepoInfo.init(github:)), (try? v.int("total_count")) ?? items.count)
+    }
+
+    // MARK: people
+
+    /// A person's or organization's public profile. Asked for once per run.
+    public func user(_ login: String) async throws -> UserInfo {
+        if let hit = users[login.lowercased()] { return hit }
+        let u = UserInfo(github: try json(try await githubGet("users/\(Self.escaped(login))", what: login)))
+        users[login.lowercased()] = u
+        return u
+    }
+
+    /// Someone's public projects, the most recently worked on first, 30 at a time.
+    public func ownerRepos(_ login: String, page: Int) async throws -> [RepoInfo] {
+        guard case .array(let items) = try json(try await githubGet("users/\(Self.escaped(login))/repos?per_page=30&sort=pushed&page=\(page)", what: login)) else { return [] }
+        return items.map(RepoInfo.init(github:))
+    }
+
+    /// What someone has starred, newest first, 100 at a time. Stars are public, so this works without a token.
+    public func starred(_ login: String, page: Int) async throws -> [StarredRepo] {
+        let reply = try await githubGet("users/\(Self.escaped(login))/starred?per_page=100&page=\(page)", what: login, accept: "application/vnd.github.star+json")
+        guard case .array(let items) = try json(reply) else { return [] }
+        return items.compactMap { v in v.present("repo").map { StarredRepo(repo: RepoInfo(github: $0), at: (try? v.timestamp("starred_at")) ?? nil) } }
+    }
+
+    /// The project's README as it was written, or nil when it has none. GitHub only.
+    public func readme(owner: String, repo: String) async throws -> String? {
+        let key = SyncApp.makeKey(source: "github", owner: owner, repo: repo)
+        if let text = fresh(key)?.readme { return text.isEmpty ? nil : text }
+        var text = ""
+        do { text = String(decoding: try await githubGet("repos/\(Self.escaped(owner))/\(Self.escaped(repo))/readme", what: "README", accept: "application/vnd.github.raw+json").body.prefix(40_000), as: UTF8.self) }
+        catch let e as SourceError where e.status == 404 {}
+        remember(key) { $0.readme = text }
+        return text.isEmpty ? nil : text
+    }
+
     // MARK: requests
 
     private func get(_ url: String, accept: String, etag: String?, authorized: Bool) async throws -> HTTPReply {
@@ -207,8 +326,8 @@ public actor SourceClient {
         }
     }
 
-    private func githubGet(_ path: String, what: String, etag: String? = nil) async throws -> HTTPReply {
-        let reply = try await get("https://api.github.com/" + path, accept: "application/vnd.github+json", etag: etag, authorized: true)
+    private func githubGet(_ path: String, what: String, etag: String? = nil, accept: String = "application/vnd.github+json") async throws -> HTTPReply {
+        let reply = try await get("https://api.github.com/" + path, accept: accept, etag: etag, authorized: true)
         updateRate(reply)
         if reply.status == 304 || (200..<300).contains(reply.status) { return reply }
         throw githubFailure(reply, what)
