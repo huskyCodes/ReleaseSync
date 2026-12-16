@@ -63,6 +63,7 @@ final class UpdateSchedulerTests: XCTestCase {
     func testACheckByHandSaysHowItWent() async throws {
         let empty = AppModels.blank()
         empty.library.load()
+        XCTAssertEqual(empty.scheduler.lastCheckText, "Not checked yet")
         await empty.scheduler.checkNow()
         XCTAssertEqual(empty.toasts.items.last?.message, "Add something to your library first")
         let r = try await AddModelTests().rig()
@@ -70,7 +71,6 @@ final class UpdateSchedulerTests: XCTestCase {
         let toasts = Toasts(), d = defaults()
         let s = UpdateScheduler(library: r.library, install: r.install, prefs: ViewPrefs(defaults: d), log: ActivityLog(), toasts: toasts, defaults: d)
         s.selfUpdate.latestTag = { nil }
-        XCTAssertEqual(s.lastCheckText, "Not checked yet")
         await s.checkNow()
         XCTAssertEqual(toasts.items.last?.message, "Everything is up to date"); XCTAssertNotNil(s.lastCheck); XCTAssertNotNil(d.object(forKey: "LastCheck"))
         await s.updateAll()

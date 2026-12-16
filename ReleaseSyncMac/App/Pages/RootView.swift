@@ -51,6 +51,7 @@ struct RootView: View {
         .tint(Theme.accent)
         .task { model.load() }
         .installQuestions()
+        .appPrompts()
         .sheet(isPresented: Binding(get: { add.isOpen }, set: { if !$0 { add.close() } })) { AddSheet() }
         .onChange(of: model.doc?.apps.map(\.key)) { _, keys in if let d = nav.drawerApp, keys?.contains(d.key) != true { nav.closeDrawer() } }
     }

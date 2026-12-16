@@ -23,4 +23,9 @@ final class ActivityLog {
     }
 
     func clear() { entries = [] }
+
+    /// The entries by day, newest first (ReleaseSync can stay open in the menu bar for days).
+    var days: [(day: Date, entries: [Entry])] {
+        Dictionary(grouping: entries.reversed()) { Calendar.current.startOfDay(for: $0.at) }.sorted { $0.key > $1.key }.map { ($0.key, $0.value) }
+    }
 }

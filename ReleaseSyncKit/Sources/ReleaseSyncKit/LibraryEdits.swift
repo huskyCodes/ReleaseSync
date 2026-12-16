@@ -33,10 +33,11 @@ public enum LibraryEdits {
     }
 
     /// Puts the app in a group (made first if it doesn't exist yet); a blank name takes it out of its group.
-    public static func setGroup(_ key: String, _ name: String?, in doc: inout SyncDoc, now: Timestamp) -> Bool {
+    /// Without `addingGroup` the name isn't added to the person's own groups: that is for moving an app to one of the automatic types.
+    public static func setGroup(_ key: String, _ name: String?, addingGroup: Bool = true, in doc: inout SyncDoc, now: Timestamp) -> Bool {
         let group = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard doc.apps.contains(where: { $0.key == key }) else { return false }
-        if let group, !group.isEmpty { _ = addGroup(group, in: &doc, now: now) }
+        if addingGroup, let group, !group.isEmpty { _ = addGroup(group, in: &doc, now: now) }
         let existing = group.flatMap { g in doc.customGroups.first { $0.caseInsensitiveCompare(g) == .orderedSame } }
         return edit(key, in: &doc, now: now) { $0.group = (group?.isEmpty ?? true) ? nil : existing ?? group }
     }

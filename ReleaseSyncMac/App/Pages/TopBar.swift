@@ -90,16 +90,6 @@ struct TopBar: View {
     }
 }
 
-/// Other pages' Check button (the top bar uses `UpdateScheduler.checkNow`): brings the library up to date, then looks for new releases of its apps, and says how it went.
-@MainActor
-func checkNow(_ model: LibraryModel, _ toasts: Toasts) async {
-    await syncNow(model, toasts, quiet: true)
-    guard model.phase == .loaded, let summary = await model.checkForUpdates(manual: true) else { return }
-    if summary.stoppedEarly, let why = summary.firstError { toasts.show(why, .warn) }
-    else if summary.failed > 0 { toasts.show("Checked \(summary.checked) apps. \(summary.failed) couldn't be checked: \(summary.firstError ?? "")", .warn) }
-    else { toasts.show(summary.checked == 1 ? "Checked 1 app" : "Checked \(summary.checked) apps", .success) }
-}
-
 /// Syncs with the person's other devices if that is turned on, and says if it didn't work. (With syncing off, nothing happens.)
 @MainActor
 func syncNow(_ model: LibraryModel, _ toasts: Toasts, quiet: Bool = false) async {

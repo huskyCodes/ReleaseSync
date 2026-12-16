@@ -50,7 +50,11 @@ final class UpdateScheduler {
         library.apps.filter { !$0.hidden }.map { ($0, install.facts($0, library.releases[$0.key])) }.filter { $0.1.hasUpdate }
     }
 
-    var lastCheckText: String { lastCheck.map { "Last checked " + Timestamp($0).friendlyAgo } ?? "Not checked yet" }
+    /// When the apps were last looked at, in words (the same answer as on the Updates page).
+    var lastCheckText: String {
+        let last = [lastCheck.map { Timestamp($0) }, library.releases.values.compactMap(\.lastChecked).max()].compactMap { $0 }.max()
+        return last.map { "Last checked " + $0.friendlyAgo } ?? "Not checked yet"
+    }
 
     /// What happens when the app opens: sync if that is on, look for new versions (if Settings says so), then keep to the schedule.
     func begin() async {
@@ -155,7 +159,7 @@ final class UpdateScheduler {
     func updateAll() async {
         guard !isUpdatingAll else { return }
         guard !library.isDemo else { toasts.show("This is a demo, so nothing is installed.", .info); return }
-        let todo = waiting.filter { $0.facts.macAsset != nil }
+        let todo = waiting.filter { $0.facts.actionText != nil }
         guard !todo.isEmpty else { toasts.show("No updates to install", .info); return }
         isUpdatingAll = true
         defer { isUpdatingAll = false }
