@@ -100,7 +100,7 @@ struct ImportExportPage: View {
         return TextEditor(text: $importer.text).font(.system(size: 12.5, design: .monospaced)).scrollContentBackground(.hidden).frame(height: 120)
             .padding(8)
             .overlay(alignment: .topLeading) {
-                if importer.text.isEmpty { Text("https://github.com/owner/repo\nowner/another-repo").font(.system(size: 12.5, design: .monospaced)).foregroundStyle(Theme.faint).padding(.leading, 13).padding(.top, 8).allowsHitTesting(false) }
+                if importer.text.isEmpty { Text(verbatim: "https://github.com/owner/repo\nowner/another-repo").font(.system(size: 12.5, design: .monospaced)).foregroundStyle(Theme.faint).padding(.leading, 13).padding(.top, 8).allowsHitTesting(false) }
             }
             .background(Theme.input, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))

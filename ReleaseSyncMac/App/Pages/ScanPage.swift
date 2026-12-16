@@ -163,7 +163,8 @@ struct ScanPage: View {
         let n = scan.selectedCount
         return HStack(spacing: 16) {
             Text("Adding links each app to its project page. Nothing gets reinstalled: ReleaseSync just starts tracking the version you have.")
-                .font(.dim).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+                // a minimum width: at a very small width the text would wrap a letter per line and ask for a huge window
+                .font(.dim).foregroundStyle(Theme.dim).lineLimit(3).frame(minWidth: 220, alignment: .leading)
             Spacer(minLength: 0)
             Button { Task { if await scan.addSelected() > 0 { nav.show(.updates) } } } label: { Label(n == 1 ? "Add 1 app to library" : "Add \(n) apps to library", systemImage: "plus") }
                 .buttonStyle(PrimaryButtonStyle(height: 42)).disabled(scan.isWorking || n == 0).fixedSize()
@@ -192,46 +193,70 @@ private struct LinkedRow: View {
     let link: (ScanModel.Row) -> Void
 
     var body: some View {
-        let status = scan.statusText(row), tracked = scan.isTracked(row)
-        HStack(spacing: 14) {
-            if !row.isGuess {
-                Toggle("Add \(row.app.name)", isOn: Binding(get: { row.selected && !tracked }, set: { scan.select(row.id, $0) })).toggleStyle(.checkbox).labelsHidden().disabled(!scan.canSelect(row) || scan.isWorking)
+        let tracked = scan.isTracked(row)
+        // what it says about the version goes beside the app, or under it in a narrow window
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) {
+                lead(tracked)
+                VStack(alignment: .leading, spacing: 3) { HStack(spacing: 6) { name; pills }; project }.frame(minWidth: 0, idealWidth: 330, maxWidth: .infinity, alignment: .leading)
+                if row.isGuess { answer } else { version(.trailing).frame(width: 190, alignment: .trailing) }
+                RowMenu(row: row, link: link)
             }
-            Image(nsImage: AppIcons.icon(row.app.path)).resizable().frame(width: 44, height: 44).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(row.app.name).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                    Pill(text: row.kind?.text ?? "", kind: row.kind == .likely ? .accent : .neutral).fixedSize()
-                    if let ref = row.ref, ref.source != "github" { Pill(text: RepoLinks.sourceName(ref.source), kind: .accent).fixedSize() }
-                    if row.app.fromAppStore { Pill(text: "App Store").fixedSize().help("The App Store keeps this copy up to date itself") }
+            HStack(spacing: 14) {
+                lead(tracked)
+                VStack(alignment: .leading, spacing: 3) {
+                    name
+                    ChipFlow { pills }
+                    project
+                    if row.isGuess { answer.padding(.top, 6) } else { version(.leading).padding(.top, 2) }
                 }
-                HStack(spacing: 8) {
-                    if let ref = row.ref { Label("\(ref.owner)/\(ref.repo)", systemImage: "chevron.left.forwardslash.chevron.right").lineLimit(1).truncationMode(.middle) }
-                    if let stars = row.info?.stars, stars > 0 { Text("★ \(stars.compact)").fixedSize() }
-                }
-                .font(.system(size: 12)).foregroundStyle(Theme.faint)
-                if let d = row.info?.description, !isBlankText(d) { Text(d).font(.dim).foregroundStyle(Theme.dim).lineLimit(1) }
+                .frame(minWidth: 0, idealWidth: 200, maxWidth: .infinity, alignment: .leading)
+                RowMenu(row: row, link: link)
             }
-            Spacer(minLength: 8)
-            if row.isGuess {
-                if row.busy { ProgressView().controlSize(.small) }
-                HStack(spacing: 6) {
-                    Button("Not this one") { scan.dismiss(row.id) }.buttonStyle(OutlineButtonStyle(height: 32))
-                    Button("This is it") { Task { await scan.confirm(row.id) } }.buttonStyle(PrimaryButtonStyle(height: 32))
-                }
-                .fixedSize()
-            } else {
-                VStack(alignment: .trailing, spacing: 3) {
-                    if !status.text.isEmpty { Text(status.text).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(status.update ? Theme.accentText : Theme.dim).multilineTextAlignment(.trailing) }
-                    if let v = row.app.version { Text("Installed: \(v)").font(.faint).foregroundStyle(Theme.faint).lineLimit(1) }
-                }
-                .frame(maxWidth: 190, alignment: .trailing)
-            }
-            RowMenu(row: row, link: link)
         }
         .card(radius: Theme.rowRadius, padding: EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 12))
         .opacity(tracked ? 0.55 : 1)
         .contextMenu { RowActions(row: row, link: link) }
+    }
+
+    @ViewBuilder private func lead(_ tracked: Bool) -> some View {
+        if !row.isGuess {
+            Toggle("Add \(row.app.name)", isOn: Binding(get: { row.selected && !tracked }, set: { scan.select(row.id, $0) })).toggleStyle(.checkbox).labelsHidden().disabled(!scan.canSelect(row) || scan.isWorking)
+        }
+        Image(nsImage: AppIcons.icon(row.app.path)).resizable().frame(width: 44, height: 44).accessibilityHidden(true)
+    }
+
+    private var name: some View { Text(row.app.name).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1) }
+
+    @ViewBuilder private var pills: some View {
+        Pill(text: row.kind?.text ?? "", kind: row.kind == .likely ? .accent : .neutral).fixedSize()
+        if let ref = row.ref, ref.source != "github" { Pill(text: RepoLinks.sourceName(ref.source), kind: .accent).fixedSize() }
+        if row.app.fromAppStore { Pill(text: "App Store").fixedSize().help("The App Store keeps this copy up to date itself") }
+    }
+
+    @ViewBuilder private var project: some View {
+        HStack(spacing: 8) {
+            if let ref = row.ref { Label("\(ref.owner)/\(ref.repo)", systemImage: "chevron.left.forwardslash.chevron.right").lineLimit(1).truncationMode(.middle) }
+            if let stars = row.info?.stars, stars > 0 { Text("★ \(stars.compact)").fixedSize() }
+        }
+        .font(.system(size: 12)).foregroundStyle(Theme.faint)
+        if let d = row.info?.description, !isBlankText(d) { Text(d).font(.dim).foregroundStyle(Theme.dim).lineLimit(1) }
+    }
+
+    private func version(_ side: HorizontalAlignment) -> some View {
+        let status = scan.statusText(row)
+        return VStack(alignment: side, spacing: 3) {
+            if !status.text.isEmpty { Text(status.text).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(status.update ? Theme.accentText : Theme.dim).multilineTextAlignment(side == .trailing ? .trailing : .leading) }
+            if let v = row.app.version { Text("Installed: \(v)").font(.faint).foregroundStyle(Theme.faint).lineLimit(1) }
+        }
+    }
+
+    private var answer: some View {
+        HStack(spacing: 6) {
+            Button("Not this one") { scan.dismiss(row.id) }.buttonStyle(OutlineButtonStyle(height: 32))
+            Button("This is it") { Task { await scan.confirm(row.id) } }.buttonStyle(PrimaryButtonStyle(height: 32))
+        }
+        .fixedSize().disabled(scan.isWorking)
     }
 }
 

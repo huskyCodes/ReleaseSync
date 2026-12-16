@@ -46,7 +46,7 @@ final class ScreenshotTests: XCTestCase {
         }
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         try await shot("part-scan-long", ScanPage(), 1030, 1480)
-        try await shot("part-scan-narrow", ScanPage(), 568, 1000)
+        try await shot("part-scan-narrow", ScanPage(), 568, 1500)
         try await shot("part-import-narrow", ImportExportPage(), 568, 1500)
         try await shot("part-import-wide", ImportExportPage(), 1028, 1000)
         let row = DemoLibrary.scan()[6], results = DemoLibrary.discover().map(\.repo)
