@@ -31,13 +31,36 @@ final class UpdateScheduler {
         self.library = library; self.install = install; self.prefs = prefs; self.log = log; self.defaults = defaults
     }
 
+    /// What happens when the app opens: sync if that is on, look for new versions (if Settings says so), then keep to the schedule.
+    func begin() async {
+        guard !library.isDemo else { return }
+        await library.sync()
+        if prefs.checkOnStart { await checkAndAnnounce() }
+        backUpIfDue()
+        start()
+    }
+
+    /// Saves the scheduled backup when it is due. A folder that can't be reached is tried again at the next round.
+    func backUpIfDue(now: Date = Date()) {
+        guard let doc = library.doc, !library.isDemo, !prefs.backupFolder.isEmpty, BackupService.due(last: prefs.lastBackup, everyDays: prefs.backupEveryDays, now: now) else { return }
+        do {
+            try BackupService.write(doc, to: URL(fileURLWithPath: prefs.backupFolder, isDirectory: true), keep: prefs.backupKeep, now: now)
+            prefs.lastBackup = now
+            log.add("Saved a backup of your library", .success)
+        } catch { log.add("Couldn't save the scheduled backup: \(error.localizedDescription)", .warn) }
+    }
+
     func start() {
         loop?.cancel()
         loop = Task { [weak self] in
             while !Task.isCancelled {
-                let hours = self?.prefs.checkEveryHours ?? 0
-                try? await Task.sleep(for: .seconds(hours > 0 ? Double(hours) * 3600 : 600))
-                guard let self, !Task.isCancelled, self.prefs.checkEveryHours > 0 else { continue }
+                // looked at every ten minutes rather than slept through, so a new interval in Settings or a Mac waking up counts straight away
+                try? await Task.sleep(for: .seconds(600))
+                guard let self, !Task.isCancelled else { return }
+                self.backUpIfDue()
+                let hours = self.prefs.checkEveryHours
+                guard hours > 0, Date().timeIntervalSince(self.library.lastCheck ?? .distantPast) >= Double(hours) * 3600 - 60 else { continue }
+                await self.library.sync()
                 await self.checkAndAnnounce()
             }
         }
@@ -56,7 +79,7 @@ final class UpdateScheduler {
         log.add("\(waiting.count) update\(waiting.count == 1 ? "" : "s") available", .info)
 
         // apps set to update themselves
-        let auto = waiting.filter { $0.0.autoUpdate }
+        let auto = waiting.filter { $0.0.autoUpdate || prefs.installUpdatesAutomatically }
         if !auto.isEmpty {
             log.add("Updating \(auto.count) app\(auto.count == 1 ? "" : "s") automatically", .info)
             for (app, f) in auto { await install.install(app, info: f.info, unattended: true) }

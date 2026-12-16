@@ -1,0 +1,79 @@
+import Foundation
+import ReleaseSyncKit
+import SwiftUI
+
+/// Every model the screens use, built in one place: for the real app, for the demo (made-up data, nothing read or saved), and for tests.
+/// The settings take effect here: models ask for a setting when they need it, so a change in Settings counts straight away.
+@MainActor
+struct AppModels {
+    let prefs: ViewPrefs
+    let library: LibraryModel
+    let install: InstallModel
+    let add: AddModel
+    let discover: DiscoverModel
+    let scan: ScanModel
+    let scheduler: UpdateScheduler
+    let lan: LanModel
+    let toasts: Toasts
+    let activity: ActivityLog
+    let nav: Navigator
+
+    /// The real app.
+    static func live() -> AppModels {
+        let keychain = KeychainSecretStore(), client = SourceClient(), meter = RateMeter(), prefs = ViewPrefs(), toasts = Toasts(), activity = ActivityLog()
+        let library = LibraryModel(secrets: keychain, store: .standard(), client: client, blobs: EncryptedFileBlobStore(url: EncryptedFileBlobStore.defaultURL("releases.cache"), secrets: keychain), meter: meter)
+        let installer = MacInstaller()
+        installer.settings = { [prefs] in
+            var chosen = await MainActor.run { prefs.installerSettings() }
+            if await MainActor.run(body: { prefs.useVirusTotal }) { chosen.virusTotalKey = try? await Task.detached { try keychain.read(SecretTarget.virusTotalKey) }.value }
+            return chosen
+        }
+        let discover = DiscoverModel(client: client, prefs: prefs, meter: meter, blobs: EncryptedFileBlobStore(url: EncryptedFileBlobStore.defaultURL("discover.cache"), secrets: keychain))
+        return AppModels(prefs: prefs, library: library, install: InstallModel(installer: installer, log: activity, toasts: toasts), discover: discover, scan: ScanModel(),
+                         lan: LanModel(secrets: LanPairSecrets(store: keychain)), toasts: toasts, activity: activity)
+    }
+
+    /// Made-up data to look at. Nothing is read from this Mac, saved or fetched.
+    static func demo() -> AppModels {
+        let prefs = ViewPrefs(defaults: UserDefaults(suiteName: "ReleaseSyncDemo-" + UUID().uuidString)!), toasts = Toasts(), activity = ActivityLog()
+        #if DEBUG
+        let library = LibraryModel(showing: DemoLibrary.make(), releases: DemoLibrary.releases(), peers: DemoLibrary.peers(), secrets: InMemorySecrets())
+        DemoLibrary.fill(activity)
+        return AppModels(prefs: prefs, library: library, install: InstallModel(showing: DemoLibrary.installs(), log: activity, toasts: toasts),
+                         discover: DiscoverModel(showing: DemoLibrary.discover(), client: SourceClient(), prefs: prefs, meter: RateMeter(RateStatus(limit: 5000, remaining: 4962))),
+                         scan: ScanModel(showing: DemoLibrary.scan()), lan: DemoLibrary.lan(), toasts: toasts, activity: activity)
+        #else
+        return blank()
+        #endif
+    }
+
+    /// An empty app that touches nothing outside a temporary folder (the host of the unit tests).
+    static func blank() -> AppModels {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ReleaseSyncBlank-" + UUID().uuidString, isDirectory: true)
+        let prefs = ViewPrefs(defaults: UserDefaults(suiteName: "ReleaseSyncBlank-" + UUID().uuidString)!), toasts = Toasts(), activity = ActivityLog(), secrets = InMemorySecrets()
+        let offline = SourceClient(send: { _ in throw URLError(.notConnectedToInternet) })
+        let library = LibraryModel(secrets: secrets, store: LibraryStore(url: root.appendingPathComponent("library.json")), client: offline)
+        return AppModels(prefs: prefs, library: library, install: InstallModel(showing: [:], log: activity, toasts: toasts), discover: DiscoverModel(client: offline, prefs: prefs, meter: library.meter),
+                         scan: ScanModel(folders: []), lan: LanModel(defaults: UserDefaults(suiteName: "ReleaseSyncBlank-" + UUID().uuidString)!, secrets: LanPairSecrets(store: secrets)), toasts: toasts, activity: activity)
+    }
+
+    init(prefs: ViewPrefs, library: LibraryModel, install: InstallModel, discover: DiscoverModel, scan: ScanModel, lan: LanModel, toasts: Toasts, activity: ActivityLog, nav: Navigator? = nil) {
+        self.prefs = prefs; self.library = library; self.install = install; self.discover = discover; self.scan = scan; self.lan = lan; self.toasts = toasts; self.activity = activity
+        self.nav = nav ?? Navigator()
+        add = AddModel(library: library, install: install, toasts: toasts, log: activity)
+        scheduler = UpdateScheduler(library: library, install: install, prefs: prefs, log: activity)
+        library.syncConfig = { prefs.syncConfig }
+        library.checkConcurrency = { prefs.parallelChecks }
+        library.thisDevice = DeviceIdentity.make(name: prefs.deviceName.isEmpty ? Host.current().localizedName : prefs.deviceName)
+        add.installAfterAdding = { prefs.installAfterAdding }
+        add.newAppsIncludePrereleases = { prefs.defaultPrereleases }
+    }
+}
+
+extension View {
+    /// Gives a screen every model it may ask for.
+    func models(_ m: AppModels) -> some View {
+        environment(m.prefs).environment(m.library).environment(m.install).environment(m.add).environment(m.discover).environment(m.scan).environment(m.scheduler)
+            .environment(m.lan).environment(m.toasts).environment(m.activity).environment(m.nav)
+    }
+}

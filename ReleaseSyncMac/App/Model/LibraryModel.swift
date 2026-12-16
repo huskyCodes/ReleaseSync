@@ -68,7 +68,7 @@ final class LibraryModel {
         }
     }
 
-    init(secrets: SecretStore, store: LibraryStore = .standard(),
+    init(secrets: SecretStore, store: LibraryStore,
          makeTransport: @escaping @Sendable (SyncConfig, String?) -> SyncTransport? = LibraryModel.standardTransport,
          client: SourceClient = SourceClient(), blobs: BlobStore? = nil, meter: RateMeter? = nil) {
         self.meter = meter ?? RateMeter()
@@ -234,18 +234,38 @@ final class LibraryModel {
     @discardableResult
     func checkForUpdates(manual: Bool) async -> CheckSummary? {
         guard !isDemo, doc != nil, !isChecking else { return nil }
+        await prepareClient()
         await loadCachedReleases()
-        let targets = apps.filter { !$0.hidden }.map { CheckTarget(key: $0.key, source: $0.source, owner: $0.owner, repo: $0.repo, includePrereleases: $0.includePrereleases) }
+        let targets = apps.filter { !$0.hidden }.map(Self.target)
         isChecking = true
         checkProgress = (0, targets.count)
         defer { isChecking = false; checkProgress = nil }
-        let summary = await releaseStore.check(targets, manual: manual, concurrency: checkConcurrency()) { [weak self] done, total in
+        let summary = await releaseStore.check(targets, keep: Set(apps.map(\.key)), manual: manual, concurrency: checkConcurrency()) { [weak self] done, total in
             Task { @MainActor in self?.checkProgress = (done, total) }
         }
         releases = await releaseStore.all()
         await meter.update(from: client)
         lastCheck = Date()
         return summary
+    }
+
+    private static func target(_ a: SyncApp) -> CheckTarget {
+        CheckTarget(key: a.key, source: a.source, owner: a.owner, repo: a.repo, includePrereleases: a.includePrereleases, trackSource: a.trackSource)
+    }
+
+    /// Looks at one app's releases right now (just added, or its own Check button), even while all the others are being checked.
+    /// `fresh` first forgets what was known, for an app that now follows something else. Returns a problem in plain words, or nil.
+    @discardableResult
+    func checkApp(_ key: String, fresh: Bool = false) async -> String? {
+        guard !isDemo, let app = apps.first(where: { $0.key == key }) else { return nil }
+        await prepareClient()
+        await loadCachedReleases()
+        if fresh { await releaseStore.reset(key); releases[key] = nil }
+        let result = await releaseStore.checkOne(Self.target(app))
+        releases[key] = await releaseStore.entry(key)
+        await meter.update(from: client)
+        if case .failure(let error) = result { return releases[key]?.lastError ?? error.localizedDescription }
+        return releases[key]?.lastError
     }
 
     // MARK: secrets (never read on the main thread: macOS may make the app wait while it asks permission)
@@ -272,11 +292,13 @@ final class LibraryModel {
         let secrets = self.secrets
         try await Task.detached { try secrets.write(target, value) }.value
         cache[target] = .some(value)
+        if target == SecretTarget.gitHubToken { await client.setToken(value) }
     }
 
     func remove(_ target: String) async throws {
         let secrets = self.secrets
         try await Task.detached { try secrets.delete(target) }.value
         cache[target] = .some(nil)
+        if target == SecretTarget.gitHubToken { await client.setToken(nil) }
     }
 }

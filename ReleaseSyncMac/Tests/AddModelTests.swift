@@ -20,23 +20,13 @@ final class AddModelTests: XCTestCase {
         }
     }
 
-    struct Rig { let add: AddModel; let library: LibraryModel; let transport: MemoryTransport; let allowed: Allowed }
-    final class Allowed: @unchecked Sendable { var value = true }
+    struct Rig { let add: AddModel; let library: LibraryModel; let install: InstallModel }
 
-    func rig(allowed: Bool = true, asked: Asked = Asked(), existingLibrary: Bool = true, token: Bool = true) async throws -> Rig {
-        let secrets = MemorySecrets(); if token { try secrets.write(SecretTarget.gitHubToken, "fake-token") }
-        var doc = LibraryModelTests.library(); doc.apps = []; doc.tryLater = []
-        let transport = MemoryTransport(text: existingLibrary ? doc.text() : nil)
-        let client = SourceClient(token: "fake-token", send: send(asked: asked), sleep: { _ in })
-        let library = LibraryModel(secrets: secrets, makeTransport: { _ in transport }, client: client)
-        library.thisDevice = SyncDevice(id: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", name: "Example Mac", platform: "Mac", appVersion: "0.1")
-        let gate = Allowed(); gate.value = allowed
-        library.editingAllowed = { gate.value }
-        await library.refresh()
-        let log = ActivityLog(), toasts = Toasts()
-        let install = InstallModel(showing: [:], log: log, toasts: toasts)
-        let add = AddModel(library: library, install: install, toasts: toasts, log: log, allowChanges: { gate.value = true })
-        return Rig(add: add, library: library, transport: transport, allowed: gate)
+    func rig(asked: Asked = Asked()) async throws -> Rig {
+        let library = LibraryModel(secrets: MemorySecrets(), store: temporaryStore(), client: SourceClient(token: "fake-token", send: send(asked: asked), sleep: { _ in }))
+        library.load()
+        let log = ActivityLog(), toasts = Toasts(), install = InstallModel(showing: [:], log: log, toasts: toasts)
+        return Rig(add: AddModel(library: library, install: install, toasts: toasts, log: log), library: library, install: install)
     }
 
     func testALinkShowsWhatTheProjectOffersForTheMac() async throws {
@@ -62,21 +52,8 @@ final class AddModelTests: XCTestCase {
         await r.add.add()
         XCTAssertEqual(r.add.stage, .closed)
         XCTAssertEqual(r.library.apps.map(\.key), ["github:fake/cool"])
-        let text = await r.transport.text
-        XCTAssertTrue(try SyncDoc(text: try XCTUnwrap(text)).apps.contains { $0.key == "github:fake/cool" })
+        XCTAssertEqual(r.library.store.load()?.apps.map(\.key), ["github:fake/cool"])
         XCTAssertEqual(r.library.releases["github:fake/cool"]?.latestTag, "v1.0", "its releases were looked at straight away")
-    }
-
-    func testChangesOffAsksFirstAndThenGoesOn() async throws {
-        let r = try await rig(allowed: false)
-        await r.add.open("fake/cool")
-        r.add.installNow = false
-        await r.add.add()
-        XCTAssertEqual(r.add.stage, .needsPermission)
-        XCTAssertTrue(r.library.apps.isEmpty, "nothing changed before the answer")
-        await r.add.allowChangesAndContinue()
-        XCTAssertTrue(r.allowed.value)
-        XCTAssertEqual(r.library.apps.map(\.key), ["github:fake/cool"])
     }
 
     func testWordsSearchAndAResultOpensItsPreview() async throws {
@@ -105,13 +82,15 @@ final class AddModelTests: XCTestCase {
         XCTAssertFalse(m.isEmpty)
     }
 
-    func testSavingForLaterNeedsTheSameYes() async throws {
-        let r = try await rig(allowed: false)
-        var info = RepoInfo(); info.source = "github"; info.ownerLogin = "fake"; info.name = "cool"
+    func testSavingForLater() async throws {
+        let r = try await rig()
+        var info = RepoInfo(); info.source = "github"; info.ownerLogin = "fake"; info.name = "cool"; info.fullName = "fake/cool"
         await r.add.saveForLater(info)
-        XCTAssertEqual(r.add.stage, .needsPermission)
-        await r.add.allowChangesAndContinue()
         XCTAssertEqual(r.library.tryLater.map(\.repo), ["cool"])
+        await r.add.open(r.library.tryLater[0])
+        guard case .preview = r.add.stage else { return XCTFail() }
+        r.add.installNow = false; await r.add.add()
+        XCTAssertTrue(r.library.tryLater.isEmpty, "adding it takes it off the list"); XCTAssertEqual(r.library.apps.count, 1)
     }
 
     func testTheChosenFileIsRememberedAsAPatternThatSurvivesNewVersions() {
@@ -124,56 +103,14 @@ final class AddModelTests: XCTestCase {
 
     func testImportingAListAddsEverythingAtOnceWithOneSave() async throws {
         let r = try await rig()
-        let before = await r.transport.writes
         await r.add.importList("https://github.com/fake/cool\nfake/other\nnot a link\nfake/cool", group: "Imported", installAfter: false)
         XCTAssertEqual(Set(r.library.apps.map(\.key)), ["github:fake/cool", "github:fake/other"])
         XCTAssertEqual(Set(r.library.apps.compactMap(\.group)), ["Imported"])
         XCTAssertTrue(r.library.customGroups.contains("Imported"))
-        let after = await r.transport.writes
-        XCTAssertEqual(after - before, 1, "one save for the whole list")
         XCTAssertTrue(r.add.importStatus.hasPrefix("Imported 2 projects"), r.add.importStatus)
         await r.add.importList("fake/cool", group: "", installAfter: false)
         XCTAssertTrue(r.add.importStatus.contains("already in your library"), r.add.importStatus)
         await r.add.importList("   ", group: "", installAfter: false)
         XCTAssertTrue(r.add.importStatus.contains("Paste some"))
-    }
-
-    func testWithNoLibraryYetThePersonCanStartOneAndTheAppIsAddedToIt() async throws {
-        let r = try await rig(allowed: false, existingLibrary: false)
-        XCTAssertEqual(r.library.phase, .noLibrary)
-        await r.add.open("fake/cool")                       // looking things up works without a library
-        guard case .preview = r.add.stage else { return XCTFail("\(r.add.stage)") }
-        r.add.installNow = false
-        await r.add.add()
-        XCTAssertEqual(r.add.stage, .needsNewLibrary)
-        let beforeText = await r.transport.text
-        XCTAssertNil(beforeText, "nothing is created before the answer")
-        await r.add.startLibraryAndContinue()
-        XCTAssertEqual(r.library.phase, .loaded)
-        XCTAssertTrue(r.allowed.value)
-        XCTAssertEqual(r.library.apps.map(\.key), ["github:fake/cool"])
-        let text = await r.transport.text
-        let saved = try SyncDoc(text: try XCTUnwrap(text))
-        XCTAssertEqual(saved.apps.map(\.key), ["github:fake/cool"])
-        XCTAssertNotNil(saved.devices["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"], "this Mac is listed")
-    }
-
-    func testDecliningToStartALibraryChangesNothing() async throws {
-        let r = try await rig(existingLibrary: false)
-        await r.add.open("fake/cool"); await r.add.add()
-        XCTAssertEqual(r.add.stage, .needsNewLibrary)
-        r.add.close()
-        XCTAssertEqual(r.library.phase, .noLibrary)
-        let untouched = await r.transport.text
-        XCTAssertNil(untouched)
-    }
-
-    func testWithoutATokenAddingSaysWhatToDoInsteadOfDoingNothing() async throws {
-        let r = try await rig(token: false)
-        await r.add.open("fake/cool")
-        // no token: GitHub allows a lookup, and the add then says why it can't save
-        if case .preview = r.add.stage { await r.add.add() }
-        XCTAssertEqual(r.add.stage, .closed)
-        XCTAssertTrue(r.add.importStatus.contains("token"), r.add.importStatus)
     }
 }

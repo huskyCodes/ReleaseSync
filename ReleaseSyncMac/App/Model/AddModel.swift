@@ -25,6 +25,9 @@ final class AddModel {
 
     private(set) var stage = Stage.closed
     var installNow = true
+    /// From Settings: whether "install it now" starts ticked, and whether new apps follow pre-releases.
+    var installAfterAdding: () -> Bool = { true }
+    var newAppsIncludePrereleases: () -> Bool = { false }
     private let library: LibraryModel
     private let install: InstallModel
     private let toasts: Toasts
@@ -75,7 +78,7 @@ final class AddModel {
             let latest = releases.first { !$0.prerelease } ?? releases.first
             let key = SyncApp.makeKey(source: info.source, owner: info.ownerLogin, repo: info.name)
             stage = .preview(Preview(info: info, latest: latest, choices: MacAssets.choices(latest?.assets), chosen: MacAssets.pick(latest?.assets), inLibrary: library.apps.contains { $0.key == key }))
-            installNow = latest != nil && MacAssets.pick(latest?.assets) != nil
+            installNow = installAfterAdding() && MacAssets.pick(latest?.assets) != nil
         } catch { stage = .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription) }
     }
 
@@ -106,12 +109,12 @@ final class AddModel {
             let info = p.info
             let auto = MacAssets.pick(p.latest?.assets)
             let pattern = p.chosen.flatMap { $0 != auto ? Self.assetPattern(for: $0.name) : nil }
-            let problem = await library.edit { LibraryEdits.addApp(source: info.source, owner: info.ownerLogin, repo: info.name, assetPattern: pattern, in: &$0, now: $1) }
+            let problem = await library.edit { LibraryEdits.addApp(source: info.source, owner: info.ownerLogin, repo: info.name, assetPattern: pattern, includePrereleases: newAppsIncludePrereleases(), in: &$0, now: $1) }
             if let problem { toasts.show(problem, .error); return }
             stage = .closed
             log.add("Added \(info.fullName)", .success)
             let key = SyncApp.makeKey(source: info.source, owner: info.ownerLogin, repo: info.name)
-            await library.checkForUpdates(manual: false)
+            await library.checkApp(key)
             guard let app = library.apps.first(where: { $0.key == key }) else { return }
             if install, let release = library.releases[key] {
                 toasts.show("Added \(app.title). Installing…", .info)

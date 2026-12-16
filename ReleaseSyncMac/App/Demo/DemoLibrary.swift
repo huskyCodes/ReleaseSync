@@ -97,6 +97,20 @@ enum DemoLibrary {
                 "github:fake-labs/disk-peek": rec("github:fake-labs/disk-peek", "v3.1.0", days: 40)]
     }
 
+    /// Made-up apps "found on this Mac" for the Scan page.
+    static func scan() -> [ScanModel.Row] {
+        [ScanModel.Row(app: ScannedApp(name: "Pixel Player", bundleId: "example.pixel", version: "2.3.0", path: "/Applications/Pixel Player.app"), match: .library(key: "github:example-org/pixel-player")),
+         ScanModel.Row(app: ScannedApp(name: "Calm Timer", bundleId: "example.calm", version: "1.4", path: "/Applications/Calm Timer.app"), match: AppMatcher.repo(inFeed: "https://github.com/example-org/calm-timer/releases.atom").map { .feed($0) }),
+         ScanModel.Row(app: ScannedApp(name: "Paint Pad", bundleId: "example.paint", version: "3.0", path: "/Applications/Paint Pad.app"), match: nil)]
+    }
+
+    /// Made-up things that "happened", for the Activity page.
+    @MainActor static func fill(_ log: ActivityLog) {
+        log.add("Checked 11 apps", .info, at: Date().addingTimeInterval(-900)); log.add("2 updates available", .info, at: Date().addingTimeInterval(-899))
+        log.add("Quick Notes is now at v1.8.2 (signed and notarized, checksum verified)", .success, at: Date().addingTimeInterval(-600))
+        log.add("old-tool: GitHub returned an error (500).", .error, at: Date().addingTimeInterval(-60))
+    }
+
     /// Made-up release information for the made-up apps: some with Mac downloads, some Windows-only, one never checked, a couple with problems.
     static func releases() -> [String: AppRelease] {
         let now = Timestamp.now()
