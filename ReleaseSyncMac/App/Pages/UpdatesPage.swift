@@ -70,8 +70,17 @@ private struct UpdateCard: View {
     let facts: ReleaseFacts
 
     var body: some View {
-        let app = facts.app, progress = install.progress(for: app.key)
-        HStack(alignment: .top, spacing: 16) {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 16) { what.frame(minWidth: 400); buttons }
+            VStack(alignment: .trailing, spacing: 12) { what; buttons }      // a narrow window
+        }
+        .card()
+        .contextMenu { AppMenu(app: facts.app) }
+    }
+
+    private var what: some View {
+        let app = facts.app
+        return HStack(alignment: .top, spacing: 16) {
             Avatar(name: app.title, size: 48, url: facts.avatarURL(allowed: !model.isDemo))
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 12) {
@@ -83,18 +92,20 @@ private struct UpdateCard: View {
                 if let why = facts.noInstallableFileText { Text(why).font(.faint).foregroundStyle(Theme.warn).lineLimit(3).fixedSize(horizontal: false, vertical: true).padding(.top, 6) }
                 if facts.versionUnrecognized && !app.trackSource { Text("Your version isn't one of its recent releases, so it may have updated itself. Open Details to mark it as installed.").font(.faint).foregroundStyle(Theme.faint).fixedSize(horizontal: false, vertical: true).padding(.top, 6) }
                 else { Text("Open Details to read every change since your version, or to pick an older release.").font(.faint).foregroundStyle(Theme.faint).fixedSize(horizontal: false, vertical: true).padding(.top, 6) }
-                if let progress { AppProgressView(app: app, progress: progress).frame(maxWidth: 420).padding(.top, 12) }
+                if let progress = install.progress(for: app.key) { AppProgressView(app: app, progress: progress).frame(maxWidth: 420).padding(.top, 12) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 8) {
-                if progress == nil { Button("Skip") { Task { await actions.toggleSkip(app) } }.buttonStyle(SoftButtonStyle()).help("Skip this version") }
-                Button("Details") { nav.open(app) }.buttonStyle(SoftButtonStyle())
-                if progress == nil { AppActionButton(app: app, facts: facts) }
-            }
-            .fixedSize()
         }
-        .card()
-        .contextMenu { AppMenu(app: app) }
+    }
+
+    private var buttons: some View {
+        let app = facts.app, busy = install.progress(for: app.key) != nil
+        return HStack(spacing: 8) {
+            if !busy { Button("Skip") { Task { await actions.toggleSkip(app) } }.buttonStyle(SoftButtonStyle()).help("Skip this version") }
+            Button("Details") { nav.open(app) }.buttonStyle(SoftButtonStyle())
+            if !busy { AppActionButton(app: app, facts: facts) }
+        }
+        .fixedSize()
     }
 
     private var about: String {

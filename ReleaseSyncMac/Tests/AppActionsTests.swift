@@ -221,7 +221,7 @@ final class ReleasePickTests: XCTestCase {
 
     func testAVersionWithoutAMacFileSaysSo() {
         let p = ReleasePick(facts: facts(installed: nil), tag: "v1")
-        XCTAssertNil(p.file); XCTAssertEqual(p.fileText, "No Mac file found in this release. You can still open its page.")
+        XCTAssertNil(p.file); XCTAssertEqual(p.fileText, "No Mac file found in this release.")
     }
 
     func testNotesCoverEveryVersionMissed() {

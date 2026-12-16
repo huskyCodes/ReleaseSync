@@ -239,7 +239,7 @@ struct DetailDrawer: View {
 
     @ViewBuilder private func options(_ app: SyncApp, _ facts: ReleaseFacts) -> some View {
         DrawerLabel("OPTIONS").padding(.bottom, 2)
-        option("Include pre-releases", "Track beta and nightly builds too.", app.includePrereleases) { on in Task { await actions.setPrereleases(app, on) } }
+        if !app.trackSource { option("Include pre-releases", "Track beta and nightly builds too.", app.includePrereleases) { on in Task { await actions.setPrereleases(app, on) } } }      // source code has none
         option("Ignore updates", "Keep this app at its current version.", app.ignoreUpdates) { on in change { LibraryEdits.setIgnoreUpdates(app.key, on, in: &$0, now: $1) } }
         option("Update automatically", "Install new versions as soon as they appear.", app.autoUpdate) { on in change { LibraryEdits.setAutoUpdate(app.key, on, in: &$0, now: $1) } }
         if !app.trackSource {

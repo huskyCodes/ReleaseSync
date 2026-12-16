@@ -41,7 +41,7 @@ struct ReleasePick {
         return app.trackSource ? "Download this source" : "Install this version"
     }
 
-    var fileText: String { file.map(Self.label) ?? "No Mac file found in this release. You can still open its page." }
+    var fileText: String { file.map(Self.label) ?? "No Mac file found in this release." }
     var notesText: String { ReleaseFacts.plainNotes(selected?.notes) }
     var page: URL? { selected?.url.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil } }
 }

@@ -168,8 +168,10 @@ struct Chip: View {
             .font(.system(size: 12.5))
             .foregroundStyle(selected ? Theme.accentText : Theme.dim)
             .padding(.horizontal, 14).padding(.vertical, 7)
-            .background(selected ? Theme.accentSoft : (hovering ? Theme.softHover : Theme.soft), in: Capsule())
-            .overlay(Capsule().inset(by: 0.5).stroke(selected ? Theme.accentSoftStrong : .clear, lineWidth: 1))      // strokeBorder leaves small ticks at the round ends
+            // the edge is a larger shape behind the fill: a stroked capsule leaves small ticks at its round ends
+            .background(selected ? Theme.accentSoft : (hovering ? Theme.softHover : Theme.soft), in: Capsule().inset(by: selected ? 1 : 0))
+            .background(selected ? Theme.bg : .clear, in: Capsule().inset(by: 1))
+            .background(selected ? Theme.accentSoftStrong : .clear, in: Capsule())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
