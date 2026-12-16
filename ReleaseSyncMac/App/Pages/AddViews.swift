@@ -10,13 +10,15 @@ struct AddSheet: View {
     @Environment(ViewPrefs.self) private var prefs
     @Environment(InstallModel.self) private var install
 
+    /// How tall the part that scrolls may get (the screenshots show all of it).
+    var maxHeight: CGFloat = 520
+
     private static let width: CGFloat = 580
-    private static let inner: CGFloat = width - 52
 
     private var preview: AddModel.Preview? { if case .preview(let p) = add.stage { return p }; return nil }
 
     var body: some View {
-        ProjectWindow(width: Self.width, close: { add.close() }) {
+        ProjectWindow(width: Self.width, maxHeight: maxHeight, close: { add.close() }) {
             Text(preview?.inLibrary == true ? "Already in your library" : "Add to library").font(.h2).foregroundStyle(Theme.text)
         } content: {
             switch add.stage {
@@ -92,7 +94,7 @@ struct AddSheet: View {
         if !p.releases.isEmpty && !add.haveIt { versionAndFile(p) }
         VStack(alignment: .leading, spacing: 8) {
             PartHeading("GROUP")
-            SortMenu(choices: groups, selection: $add.group, help: "The group it goes in", width: Self.inner)
+            SortMenu(choices: groups, selection: $add.group, help: "The group it goes in", width: nil)
         }
         if add.canInstall(p) { location }
         if add.copy == nil { haveCard(p) }
@@ -136,7 +138,7 @@ struct AddSheet: View {
     private func versionAndFile(_ p: AddModel.Preview) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             PartHeading("VERSION AND FILE")
-            SortMenu(choices: p.releases.prefix(15).map { (versionLabel($0, p), $0.tag) }, selection: Binding(get: { p.release?.tag ?? "" }, set: { add.chooseVersion($0) }), help: "Version", width: Self.inner)
+            SortMenu(choices: p.releases.prefix(15).map { (versionLabel($0, p), $0.tag) }, selection: Binding(get: { p.release?.tag ?? "" }, set: { add.chooseVersion($0) }), help: "Version", width: nil)
             if let body = p.release?.body, !isBlankText(body) {
                 ScrollView {
                     Text(Fmt.stripMarkdown(body)).font(.system(size: 12)).foregroundStyle(Theme.dim).lineSpacing(2).textSelection(.enabled)
@@ -146,7 +148,7 @@ struct AddSheet: View {
             }
             if let best = p.automatic {
                 SortMenu(choices: [("Automatic (best match for this Mac):  " + best.name, "")] + p.choices.map { (fileLabel($0), $0.name) },
-                         selection: Binding(get: { p.asset?.name ?? "" }, set: { name in add.choose(p.choices.first { $0.name == name }) }), help: "File", width: Self.inner)
+                         selection: Binding(get: { p.asset?.name ?? "" }, set: { name in add.choose(p.choices.first { $0.name == name }) }), help: "File", width: nil)
                 HStack(spacing: 12) {
                     Button { Task { await add.downloadOnly() } } label: { Label("Download file only", systemImage: "arrow.down.to.line") }.buttonStyle(OutlineButtonStyle(height: 30)).help("Puts the file in your Downloads folder without installing or adding anything")
                     if let c = p.chosen, c.size > 0 { Text(Fmt.size(c.size)).font(.faint).foregroundStyle(Theme.faint) }

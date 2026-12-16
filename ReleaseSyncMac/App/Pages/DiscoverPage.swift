@@ -55,12 +55,22 @@ struct DiscoverPage: View {
     }
 
     private var header: some View {
+        // the counter and buttons sit beside the title, or under it in a narrow window
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 16) { titles.frame(minWidth: 260, idealWidth: 260, maxWidth: .infinity, alignment: .leading); headerButtons }
+            VStack(alignment: .leading, spacing: 12) { titles; headerButtons }
+        }
+    }
+
+    private var titles: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.h1).foregroundStyle(Theme.text).lineLimit(2)
+            Text(subtitle).font(.dim).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var headerButtons: some View {
         HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.h1).foregroundStyle(Theme.text).lineLimit(2)
-                Text(subtitle).font(.dim).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 6)
             RateBadge(status: model.meter.status)
             IconButton(symbol: "questionmark.circle", help: "How Discover uses your GitHub requests", size: 36) { showHelp.toggle() }
                 .popover(isPresented: $showHelp, arrowEdge: .bottom) { RequestsHelp(hasToken: discover.hasToken) { showHelp = false; nav.show(.settings) } }
@@ -192,17 +202,27 @@ struct DiscoverPage: View {
     }
 
     private var tokenNudge: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { nudgeText.frame(minWidth: 380, idealWidth: 380, maxWidth: .infinity, alignment: .leading); nudgeButtons; nudgeClose }
+            VStack(alignment: .leading, spacing: 10) { HStack(alignment: .top, spacing: 12) { nudgeText.frame(maxWidth: .infinity, alignment: .leading); nudgeClose }; HStack(spacing: 10) { nudgeButtons } }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 9).background(Theme.warnSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private var nudgeText: some View {
         HStack(spacing: 12) {
             Image(systemName: "key.fill").foregroundStyle(Theme.warn)
             Text("You are browsing without a GitHub token, so GitHub allows only 60 requests an hour and Discover can run out in a few clicks, leaving none for update checks. A free token raises that to 5,000.")
                 .font(.system(size: 13)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            Link("Create a free token", destination: TokenButtons.page).buttonStyle(OutlineButtonStyle(height: 30))
-            Button("Add it") { nav.show(.settings) }.buttonStyle(OutlineButtonStyle(height: 30)).help("Opens Settings. The token goes in the GitHub section.")
-            IconButton(symbol: "xmark", help: "Not now") { nudgeDismissed = true }
         }
-        .padding(.horizontal, 14).padding(.vertical, 9).background(Theme.warnSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
+
+    @ViewBuilder private var nudgeButtons: some View {
+        Link("Create a free token", destination: TokenButtons.page).buttonStyle(OutlineButtonStyle(height: 30))
+        Button("Add it") { nav.show(.settings) }.buttonStyle(OutlineButtonStyle(height: 30)).help("Opens Settings. The token goes in the GitHub section.")
+    }
+
+    private var nudgeClose: some View { IconButton(symbol: "xmark", help: "Not now") { nudgeDismissed = true } }
 
     private var intro: some View {
         VStack(alignment: .leading, spacing: 8) {

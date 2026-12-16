@@ -46,6 +46,7 @@ struct TryLaterPage: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) { controls(r); Spacer(minLength: 8); shown(r) }
                 VStack(alignment: .leading, spacing: 10) { HStack(spacing: 10) { controls(r) }; shown(r) }
+                VStack(alignment: .leading, spacing: 10) { HStack(spacing: 10) { controls(r, search: 130, sort: 130) }; shown(r) }
             }
             ChipStrip {
                 ForEach(r.types) { t in Chip(title: t.name.isEmpty ? "All" : t.name, count: t.count, selected: type == t.name) { type = t.name } }
@@ -53,11 +54,11 @@ struct TryLaterPage: View {
         }
     }
 
-    private func controls(_ r: LibraryLayout.TryResult) -> some View {
+    private func controls(_ r: LibraryLayout.TryResult, search: CGFloat = 300, sort: CGFloat = 160) -> some View {
         @Bindable var prefs = prefs
         return Group {
-            SearchBox(prompt: "Search your saved projects…", text: $query, width: 300)
-            SortMenu(choices: ViewPrefs.trySorts.map { ($0.name, $0.key) }, selection: $prefs.trySort, help: "Sort by", width: 160)
+            SearchBox(prompt: "Search your saved projects…", text: $query, width: search)
+            SortMenu(choices: ViewPrefs.trySorts.map { ($0.name, $0.key) }, selection: $prefs.trySort, help: "Sort by", width: sort)
             IconButton(symbol: "rectangle.3.group", help: "Group into sections by type", size: 36, selected: prefs.tryGroup) { prefs.tryGroup.toggle() }
             if prefs.tryGroup {
                 HStack(spacing: 0) {
@@ -99,10 +100,13 @@ private struct TryButtons: View {
     @Environment(DiscoverModel.self) private var discover
     @Environment(\.openURL) private var openURL
     let item: TryLaterItem
+    /// Keeps the buttons of all rows under each other, also where one of them doesn't apply.
+    var aligned = false
     var body: some View {
         HStack(spacing: 2) {
             IconButton(symbol: "info.circle", help: "Repository details", size: 30) { Task { await details.open(item) } }
             if item.source == "github" { IconButton(symbol: "person.2", help: "More from this developer", size: 30) { discover.showOwner(source: item.source, login: item.owner) } }
+            else if aligned { Color.clear.frame(width: 30, height: 30) }
             if let url = item.url { IconButton(symbol: "arrow.up.right.square", help: "Open project page", size: 30) { openURL(url) } }
             IconButton(symbol: "trash", help: "Remove from this list", size: 30) { Task { await add.removeFromTryLater(item) } }
         }
@@ -202,20 +206,25 @@ struct TryRow: View {
     let item: TryLaterItem
 
     var body: some View {
-        ViewThatFits(in: .horizontal) { row(wide: true); row(wide: false) }
+        // the stats go first when there is less room, then the note moves under the rest
+        ViewThatFits(in: .horizontal) {
+            row(stats: true, note: 200)
+            row(stats: false, note: 160)
+            VStack(spacing: 10) { row(stats: false, note: nil); NoteField(item: item, prompt: "Add a note…") }
+        }
             .card(radius: Theme.rowRadius, padding: EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
             .contextMenu { TryMenu(item: item) }
     }
 
-    private func row(wide: Bool) -> some View {
+    private func row(stats: Bool, note: CGFloat?) -> some View {
         HStack(spacing: 14) {
             Avatar(name: item.repo, size: Theme.rowAvatar, url: model.isDemo ? nil : item.avatarUrl.flatMap(URL.init(string:)))
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.fullName).font(.h3).foregroundStyle(Theme.text).lineLimit(1)
                 Text(isBlankText(item.description) ? RepoLinks.sourceName(item.source) : item.description!).font(.faint).foregroundStyle(Theme.faint).lineLimit(1)
             }
-            .frame(minWidth: wide ? 220 : 120, maxWidth: .infinity, alignment: .leading)
-            if wide {
+            .frame(minWidth: 180, idealWidth: 180, maxWidth: .infinity, alignment: .leading)
+            if stats {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
                         if item.stars > 0 {
@@ -228,8 +237,8 @@ struct TryRow: View {
                 }
                 .frame(width: 180, alignment: .leading)
             }
-            NoteField(item: item, prompt: "Add a note…").frame(width: wide ? 200 : 130)
-            TryButtons(item: item)
+            if let note { NoteField(item: item, prompt: "Add a note…").frame(width: note) }
+            TryButtons(item: item, aligned: true)
             Button("Add") { Task { await add.open(item) } }.buttonStyle(PrimaryButtonStyle(height: 30)).help("Look at what it offers and add it to your library")
         }
     }

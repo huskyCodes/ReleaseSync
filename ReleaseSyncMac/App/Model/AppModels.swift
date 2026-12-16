@@ -36,7 +36,7 @@ struct AppModels {
         let models = AppModels(prefs: prefs, library: library, install: InstallModel(installer: installer, log: activity, toasts: toasts), discover: discover, scan: ScanModel(),
                          lan: LanModel(secrets: LanPairSecrets(store: keychain)), toasts: toasts, activity: activity)
         models.add.findApps = {
-            let folders = [URL(fileURLWithPath: "/Applications"), FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")]
+            let folders = ScanModel.standardFolders + prefs.scanFolders.map { URL(fileURLWithPath: $0, isDirectory: true) }
             return await Task.detached(priority: .userInitiated) { ScanModel.findApps(in: folders) }.value
         }
         return models
