@@ -21,9 +21,10 @@ SKIP_NOTARIZE="${SKIP_NOTARIZE:-0}"
 # for a Developer ID the number in brackets is the team; for other identities (a trial run) the team comes from Config/Local.xcconfig
 TEAM="${DEVELOPMENT_TEAM:-}"
 if [[ -z "$TEAM" && "$DEVELOPER_ID" == "Developer ID Application:"* ]]; then TEAM="$(sed -n 's/.*(\([A-Z0-9]\{10\}\))$/\1/p' <<<"$DEVELOPER_ID")"; fi
-BUILD="$PWD/build"
+BUILD="$PWD/build.noindex"
 DIST="$PWD/dist"
 rm -rf "$BUILD" "$DIST"; mkdir -p "$DIST"
+trap 'rm -rf "$BUILD"' EXIT   # only the disk image is kept, no second copy of the app
 
 echo "==> Generating the project"
 xcodegen generate >/dev/null

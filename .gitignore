@@ -50,5 +50,6 @@ Thumbs.db
 Desktop.ini
 .DS_Store
 
-# the Mac release build (scripts/release.sh)
+# the Mac builds (scripts/install.sh, scripts/release.sh, tests)
 ReleaseSyncMac/build/
+ReleaseSyncMac/build.noindex/
