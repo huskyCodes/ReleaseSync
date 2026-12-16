@@ -125,6 +125,13 @@ public actor SourceClient {
         return ReleaseResult(releases: [rel])
     }
 
+    /// GitHub's build records for a file with this fingerprint, as GitHub sends them (nil: none, which is normal). Read with `Provenance.parse`.
+    public func attestations(owner: String, repo: String, sha256: String) async -> String? {
+        guard sha256.count == 64, sha256.allSatisfy(\.isHexDigit) else { return nil }
+        guard let reply = try? await githubGet("repos/\(Self.escaped(owner))/\(Self.escaped(repo))/attestations/sha256:\(sha256.lowercased())", what: "\(owner)/\(repo)") else { return nil }
+        return String(decoding: reply.body, as: UTF8.self)
+    }
+
     // MARK: searching
 
     // GitHub allows about 30 searches a minute with a token and 10 without. A small bucket lets a whole tab (a handful of searches) go out at

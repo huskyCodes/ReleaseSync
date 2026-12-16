@@ -33,7 +33,12 @@ public struct VirusTotalResult: Equatable, Sendable {
 /// What macOS says about a downloaded app's signature and whether Gatekeeper would let it open. The platform runs `codesign` and `spctl`;
 /// this reads their answers, and decides what ReleaseSync does about them (the Mac counterpart of the Windows `Verifier` rules).
 public struct Assessment: Equatable, Sendable {
-    public enum Signature: Equatable, Sendable { case signed, unsigned, invalid }
+    public enum Signature: Equatable, Sendable { case signed, unsigned, invalid
+        /// The person turned the checks off.
+        case notChecked
+    }
+    /// What was downloaded: an app, an installer package, or a project's source code (which nobody signs).
+    public enum Subject: Equatable, Sendable { case app, package, source }
 
     public var signature: Signature
     /// Gatekeeper would open it without a warning (a Developer ID signature that Apple has notarized, or an App Store app).
@@ -45,6 +50,13 @@ public struct Assessment: Equatable, Sendable {
     public var checksumMatched: Bool?
     /// VirusTotal's opinion, when that check is switched on.
     public var virusTotal: VirusTotalResult?
+    /// Who published the checksum: "GitHub", or the name of the checksum file.
+    public var checksumSource: String?
+    /// GitHub's record of where the file was built, when there is one.
+    public var provenance: Provenance?
+    /// The copy on this Mac was signed by one developer and this one isn't by the same.
+    public var differentSigner = false
+    public var subject = Subject.app
 
     public init(signature: Signature, gatekeeperAccepts: Bool, notarized: Bool, signer: String? = nil, checksumMatched: Bool? = nil, virusTotal: VirusTotalResult? = nil) {
         self.signature = signature; self.gatekeeperAccepts = gatekeeperAccepts; self.notarized = notarized; self.signer = signer; self.checksumMatched = checksumMatched; self.virusTotal = virusTotal
@@ -76,6 +88,21 @@ public struct Assessment: Equatable, Sendable {
         return authority
     }
 
+    /// `pkgutil --check-signature`: whether an installer package is signed, whether the signature holds, and by whom (the first certificate listed).
+    public static func package(exitStatus: Int32, output: String) -> (signature: Signature, signer: String?) {
+        let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        let status = lines.first { $0.hasPrefix("Status:") }?.lowercased() ?? ""
+        let signer = lines.first { $0.hasPrefix("1. ") }.map { String($0.dropFirst(3)) }
+        if status.contains("invalid") { return (.invalid, signer) }
+        if status.contains("no signature") || (exitStatus != 0 && signer == nil) { return (.unsigned, nil) }
+        return (.signed, signer)
+    }
+
+    /// The developer's team, from `codesign -dv`; nil when it has none (unsigned, or signed only for the Mac it was built on).
+    public static func team(fromCodesignDisplay text: String) -> String? {
+        text.split(whereSeparator: \.isNewline).first { $0.hasPrefix("TeamIdentifier=") }.map { $0.dropFirst(15).trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty || $0 == "not set" ? nil : $0 }
+    }
+
     /// Outcomes, worst first.
     public enum Verdict: Equatable, Sendable {
         /// Stop and delete the download: the checksum doesn't match, or the signature is broken.
@@ -88,26 +115,40 @@ public struct Assessment: Equatable, Sendable {
     /// `trustUnsigned` is the person's "don't ask again for this app", which covers the unsigned case only, never a mismatch or a broken signature.
     public func verdict(trustUnsigned: Bool) -> Verdict {
         if checksumMatched == false { return .blocked("The download's checksum doesn't match the one the project published, so ReleaseSync deleted it. Try again; if it keeps happening, don't install it.") }
-        if signature == .invalid { return .blocked("The app's signature is invalid: it was changed after it was signed. ReleaseSync stopped and deleted it.") }
+        if signature == .invalid { return .blocked("The \(subject == .package ? "package" : "app")'s signature is invalid: it was changed after it was signed. ReleaseSync stopped and deleted it.") }
+        var findings = seriousFindings
+        if !trustUnsigned, subject != .source, signature != .notChecked {
+            if signature == .unsigned { findings.append(subject == .package ? "the package isn't signed by a developer" : "it isn't signed by a developer") }
+            else if !gatekeeperAccepts { findings.append("macOS can't confirm it is safe (it isn't notarized by Apple)") }
+            if findings.count > seriousFindings.count && checksumMatched == nil { findings.append("the project publishes no checksum to compare against") }
+        }
+        return findings.isEmpty ? .ok : .confirm(findings)
+    }
+
+    /// What always asks, whatever the person said about this app before.
+    public var seriousFindings: [String] {
         var findings: [String] = []
-        // an engine flagging the file always asks, whatever the person said about this app
-        if let vt = virusTotal, vt.flagged { return .confirm(["\(vt.malicious + vt.suspicious) of \(vt.total) antivirus engines on VirusTotal flag this file"]) }
-        if signature == .unsigned { findings.append("it isn't signed by a developer") }
-        else if !gatekeeperAccepts { findings.append("macOS can't confirm it is safe (it isn't notarized by Apple)") }
-        if findings.isEmpty || trustUnsigned { return .ok }
-        if checksumMatched == nil { findings.append("the project publishes no checksum to compare against") }
-        return .confirm(findings)
+        if let vt = virusTotal, vt.flagged { findings.append("\(vt.malicious + vt.suspicious) of \(vt.total) antivirus engines on VirusTotal flag this file") }
+        if let p = provenance, p.mismatch { findings.append(p.text) }
+        if differentSigner { findings.append("it isn't signed by the same developer as the copy on this Mac") }
+        return findings
     }
 
     /// One line for the activity log and the app's details.
     public var summary: String {
         var parts: [String] = []
-        switch signature {
-        case .signed: parts.append(notarized ? "signed and notarized" + (signer.map { " (\($0))" } ?? "") : (gatekeeperAccepts ? "signed" : "signed, not notarized"))
-        case .unsigned: parts.append("not signed")
-        case .invalid: parts.append("INVALID SIGNATURE")
+        if subject == .source { parts.append("source code") }
+        else {
+            switch signature {
+            case .signed: parts.append(notarized ? "signed and notarized" + (signer.map { " (\($0))" } ?? "") : (gatekeeperAccepts ? "signed" : "signed, not notarized"))
+            case .unsigned: parts.append("not signed")
+            case .invalid: parts.append("INVALID SIGNATURE")
+            case .notChecked: parts.append("not checked, because checking downloads is turned off")
+            }
         }
-        if let m = checksumMatched { parts.append(m ? "checksum verified" : "CHECKSUM MISMATCH") } else { parts.append("no checksum published") }
+        if let m = checksumMatched { parts.append(m ? "checksum verified" + (checksumSource.map { " (\($0))" } ?? "") : "CHECKSUM MISMATCH") }
+        else if signature != .notChecked { parts.append("no checksum published") }
+        if let p = provenance { parts.append(p.mismatch ? p.text : "build provenance: " + p.text) }
         if let vt = virusTotal { parts.append(vt.total > 0 ? "VirusTotal: \(vt.malicious + vt.suspicious) of \(vt.total) flag it" : "VirusTotal: \(vt.note ?? "no result")") }
         return parts.joined(separator: ", ")
     }

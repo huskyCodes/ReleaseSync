@@ -149,7 +149,7 @@ final class MacInstaller: @unchecked Sendable {
             return try await installFromDiskImage(file, work: work, sha: sha, matched: matched, request: r, progress: progress, confirm: confirm)
         case .zip:
             return try await installFromZip(file, work: work, sha: sha, matched: matched, request: r, progress: progress, confirm: confirm, keepWork: &keepWork)
-        case .unknown: throw InstallError.failed("Unknown file type.")
+        case .tar, .unknown: throw InstallError.failed("Unknown file type.")
         }
     }
 
