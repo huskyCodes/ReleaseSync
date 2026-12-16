@@ -174,14 +174,15 @@ final class InstallModel {
     // MARK: apps that were already here
 
     /// Starts tracking an app that is already on this Mac (found by the scan): its version is matched to the release it is, if it can be.
-    func adopt(_ scanned: ScannedApp, as app: SyncApp, info: AppRelease?) async {
+    /// `quiet` leaves out the message in the corner, when many are done at once and one message speaks for all.
+    func adopt(_ scanned: ScannedApp, as app: SyncApp, info: AppRelease?, quiet: Bool = false) async {
         let tags = info?.releases.map(\.tag) ?? []
         let version = VersionUtil.matchTag(scanned.version, in: tags) ?? scanned.version ?? "unknown"
         let record = InstallRecord(key: app.key, version: version, bundlePath: scanned.path, bundleId: scanned.bundleId, bundleVersion: scanned.version, installedAt: .now(), assetName: "(already on this Mac)")
         try? await installer.store.set(record)
         records[app.key] = record
         log.add("\(app.title) was already on this Mac (\(version)), so ReleaseSync is keeping it up to date", .success)
-        toasts.show("Tracking \(app.title) \(version)", .success)
+        if !quiet { toasts.show("Tracking \(app.title) \(version)", .success) }
     }
 
     // MARK: on this Mac

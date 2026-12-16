@@ -9,10 +9,12 @@ enum RepoLinks {
         case "gitlab": return "GitLab"
         case "codeberg": return "Codeberg"
         default:
-            if source.hasPrefix("forgejo:") { return String(source.dropFirst("forgejo:".count)) }
-            return source
+            return selfHost(source) ?? source
         }
     }
+
+    /// The site's name, for a self-hosted Forgejo/Gitea or GitLab site.
+    private static func selfHost(_ source: String) -> String? { ["forgejo:", "gitlab:"].first(where: source.hasPrefix).map { String(source.dropFirst($0.count)) } }
 
     /// The project's page, or nil if the pieces don't look like a real address (the library file is data, not instructions).
     static func url(source: String, owner: String, repo: String) -> URL? {
@@ -22,8 +24,8 @@ enum RepoLinks {
         case "gitlab": host = "gitlab.com"
         case "codeberg": host = "codeberg.org"
         default:
-            guard source.hasPrefix("forgejo:") else { return nil }
-            host = String(source.dropFirst("forgejo:".count))
+            guard let own = selfHost(source) else { return nil }
+            host = own
             guard host.range(of: #"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$"#, options: .regularExpression) != nil else { return nil }
         }
         // letters, digits, dots, dashes and underscores only (an owner may have sub-groups), and no "." or ".." steps

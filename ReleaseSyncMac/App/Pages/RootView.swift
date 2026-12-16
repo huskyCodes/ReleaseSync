@@ -47,6 +47,7 @@ struct RootView: View {
         }
         .installQuestions()
         .projectSheets()
+        .appPrompts()
         .onChange(of: model.doc?.apps.map(\.key)) { _, keys in if let d = nav.drawerApp, keys?.contains(d.key) != true { nav.closeDrawer() } }
         .frame(minWidth: 820, minHeight: 520)
     }

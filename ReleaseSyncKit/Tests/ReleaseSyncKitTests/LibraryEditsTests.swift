@@ -54,6 +54,12 @@ final class LibraryEditsTests: XCTestCase {
         XCTAssertNil(d.apps[1].group)
     }
 
+    func testMovingToAnAutomaticTypeMakesNoGroupOfTheirOwn() {
+        var d = doc([app("a")])
+        XCTAssertTrue(LibraryEdits.setGroup("github:fake/a", "Browsers", addingGroup: false, in: &d, now: at(1)))
+        XCTAssertEqual(d.apps[0].group, "Browsers"); XCTAssertTrue(d.customGroups.isEmpty)
+    }
+
     func testDeletingAGroupLeavesTheAppsUngroupedAndATombstone() {
         var d = doc([app("a"), app("b")])
         _ = LibraryEdits.setGroup("github:fake/a", "Games", in: &d, now: at(1))

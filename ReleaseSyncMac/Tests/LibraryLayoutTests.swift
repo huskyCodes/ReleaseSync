@@ -118,6 +118,17 @@ final class LibraryLayoutTests: XCTestCase {
         XCTAssertEqual(app("repo").title, "repo")
     }
 
+    func testInstalledNotInstalledAndUpdatesAreFilteredAndCounted() {
+        let apps = [app("a"), app("b"), app("c", pinned: true), app("d", hidden: true)]
+        func run(_ status: LibraryLayout.Status, sort: String = "Name") -> LibraryLayout.Result {
+            LibraryLayout.layout(apps: apps, customGroups: [], status: status, groupFilter: nil, query: "", sort: sort, groupItems: false, autoGroups: true,
+                                 installed: ["github:fake/b", "github:fake/c", "github:fake/d"], updatesWaiting: ["github:fake/b", "github:fake/d"])
+        }
+        XCTAssertEqual(run(.all).installed, 2, "hidden apps aren't counted"); XCTAssertEqual(run(.all).updates, 1)
+        XCTAssertEqual(repos(run(.installed)), [["c", "b"]]); XCTAssertEqual(repos(run(.notInstalled)), [["a"]]); XCTAssertEqual(repos(run(.updates)), [["b"]])
+        XCTAssertEqual(repos(run(.all, sort: "Status")), [["c", "b", "a"]], "a favorite first, then what has an update")
+    }
+
     // MARK: Try later
 
     func item(_ repo: String, stars: Int = 0, saved: Int64 = 0, description: String? = nil, topics: [String]? = nil, note: String? = nil) -> TryLaterItem {
@@ -165,8 +176,9 @@ final class ViewPrefsTests: XCTestCase {
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
         let a = ViewPrefs(defaults: defaults)
-        a.viewMode = .list; a.sort = "Recently added"; a.autoGroups = false; a.trySort = "stars"; a.appearance = .dark
+        a.viewMode = .list; a.sort = "Recently added"; a.autoGroups = false; a.foldedSections = ["Games", "Media"]; a.trySort = "stars"; a.appearance = .dark
         let b = ViewPrefs(defaults: defaults)
+        XCTAssertEqual(b.foldedSections, ["Games", "Media"], "folded sections stay folded")
         XCTAssertEqual(b.viewMode, .list); XCTAssertEqual(b.sort, "Recently added"); XCTAssertFalse(b.autoGroups); XCTAssertEqual(b.trySort, "stars"); XCTAssertEqual(b.appearance, .dark)
     }
 
@@ -174,7 +186,7 @@ final class ViewPrefsTests: XCTestCase {
         let name = "ReleaseSyncTests-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
-        defaults.set("Sideways", forKey: "ViewMode"); defaults.set("Status", forKey: "SortMode"); defaults.set("whatever", forKey: "TrySort")
+        defaults.set("Sideways", forKey: "ViewMode"); defaults.set("Backwards", forKey: "SortMode"); defaults.set("whatever", forKey: "TrySort")
         let p = ViewPrefs(defaults: defaults)
         XCTAssertEqual(p.viewMode, .grid); XCTAssertEqual(p.sort, "Name"); XCTAssertEqual(p.trySort, "recent")
     }

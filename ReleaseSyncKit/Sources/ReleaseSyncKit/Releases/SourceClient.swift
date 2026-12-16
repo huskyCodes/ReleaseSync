@@ -138,33 +138,22 @@ public actor SourceClient {
         if fresh(key)?.releases != nil { reuse.insert("releases|" + key) }
     }
 
-    /// Finds out what kind of site an `unknown:host` address is: Forgejo/Gitea or GitLab. No token is ever sent. Other addresses come back unchanged.
+    /// Finds out what kind of site an `unknown:host` address is, by asking it for the project: Forgejo/Gitea first, then GitLab. No token is ever
+    /// sent. Other addresses come back unchanged. The project's page is remembered, so `recentRepo` afterwards costs nothing.
     public func resolve(_ ref: RepoRef) async throws -> RepoRef {
         guard ref.source.hasPrefix("unknown:") else { return ref }
-        let host = String(ref.source.dropFirst(8))
+        let host = String(ref.source.dropFirst("unknown:".count))
         try usable(host)
-        func ask(_ path: String) async throws -> Bool {
-            guard let u = URL(string: "https://\(host)/\(path)") else { return false }
-            var r = URLRequest(url: u)
-            r.timeoutInterval = 20
-            r.setValue("ReleaseSync/1.0", forHTTPHeaderField: "User-Agent"); r.setValue("application/json", forHTTPHeaderField: "Accept")
-            let reply = try await send(r)
-            // a site that answers every address with a web page isn't one of these
-            guard (200..<300).contains(reply.status), let v = try? json(reply), case .object = v else { return false }
-            return true
-        }
-        do {
-            if try await ask("api/v1/repos/\(Self.escaped(ref.owner))/\(Self.escaped(ref.repo))") { return RepoRef(source: "forgejo:" + host, owner: ref.owner, repo: ref.repo) }
-        } catch let e as URLError where e.code == .timedOut { throw SourceError("\(host) took too long to respond.") }
-        catch is CancellationError { throw CancellationError() }
-        catch { throw SourceError("Can't reach \(host). Check the address and your internet connection.") }
-        let path = ref.fullPath ?? "\(ref.owner)/\(ref.repo)"
-        if (try? await ask("api/v4/projects/\(Self.escaped(path))")) == true {
-            let parts = path.split(separator: "/").map(String.init)
-            return RepoRef(source: "gitlab:" + host, owner: parts.dropLast().joined(separator: "/"), repo: parts.last ?? ref.repo, fullPath: path)
-        }
-        try Task.checkCancellation()
-        throw SourceError("ReleaseSync couldn't find a project at that address. It can read GitHub, GitLab, Codeberg and self-hosted Forgejo/Gitea or GitLab sites.", status: 404)
+        let forgejo = RepoRef(source: "forgejo:" + host, owner: ref.owner, repo: ref.repo)
+        do { _ = try await recentRepo(source: forgejo.source, owner: forgejo.owner, repo: forgejo.repo); return forgejo }
+        catch let e as SourceError where e.status == 0 {          // no answer at all, so there is no point in asking again
+            throw SourceError(e.message.contains("too long") ? "\(host) took too long to respond." : "Can't reach \(host). Check the address and your internet connection.")
+        } catch is SourceError {}
+        let path = ref.fullPath ?? "\(ref.owner)/\(ref.repo)", parts = path.split(separator: "/").map(String.init)
+        let gitlab = RepoRef(source: "gitlab:" + host, owner: parts.dropLast().joined(separator: "/"), repo: parts.last ?? ref.repo, fullPath: path)
+        do { _ = try await recentRepo(source: gitlab.source, owner: gitlab.owner, repo: gitlab.repo); return gitlab }
+        catch is SourceError {}
+        throw SourceError("ReleaseSync couldn't find a project at that address. It can read GitHub, GitLab, Codeberg and self-hosted Forgejo/Gitea or GitLab sites.")
     }
 
     /// The project's source code as if it were a release: the newest commit on its main branch, with the code as one .zip to download. Its version

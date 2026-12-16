@@ -10,7 +10,7 @@ final class ViewPrefs {
     enum Layout: String { case grid = "Grid", list = "List" }
     enum Appearance: String, CaseIterable { case system = "System", dark = "Dark", light = "Light" }
 
-    static let librarySorts = ["Name", "Recently updated", "Recently added"]
+    static let librarySorts = ["Name", "Recently updated", "Recently added", "Status"]
     static let trySorts: [(name: String, key: String)] = [("Recently saved", "recent"), ("Oldest first", "oldest"), ("Name A–Z", "name"), ("Most stars", "stars"), ("Type", "type")]
 
     private let defaults: UserDefaults
@@ -20,6 +20,8 @@ final class ViewPrefs {
     var sort = "Name" { didSet { save("SortMode", sort) } }
     var groupItems = true { didSet { save("GroupItems", groupItems) } }
     var autoGroups = true { didSet { save("AutoGroups", autoGroups) } }
+    /// The library's sections that are folded, by name.
+    var foldedSections = Set<String>() { didSet { save("FoldedSections", foldedSections.sorted()) } }
     var tryViewMode = Layout.grid { didSet { save("TryViewMode", tryViewMode.rawValue) } }
     var trySort = "recent" { didSet { save("TrySort", trySort) } }
     var tryGroup = true { didSet { save("TryGroup", tryGroup) } }
@@ -46,6 +48,16 @@ final class ViewPrefs {
     var discoverIntroSeen = false { didSet { save("DiscoverIntroSeen", discoverIntroSeen) } }
     /// Whose stars the Your stars tab shows.
     var starsUser = "" { didSet { save("StarsUser", starsUser) } }
+
+    // Scan
+    /// Folders to look for apps in, besides the usual ones.
+    var scanFolders: [String] = [] { didSet { save("ScanFolders", scanFolders) } }
+    /// Leave App Store apps and those of big companies out of the list of other apps.
+    var scanHideUnlikely = true { didSet { save("ScanHideUnlikely", scanHideUnlikely) } }
+    /// Which project an app comes from, as the person confirmed it: the app's identifier to "github owner/repo".
+    var scanLinks: [String: String] = [:] { didSet { save("ScanLinks", scanLinks) } }
+    /// Projects (their library keys) the person said an app does not come from.
+    var scanDismissed: [String: [String]] = [:] { didSet { save("ScanDismissed", scanDismissed) } }
 
     // General
     /// Show ReleaseSync's icon in the menu bar, with the number of updates waiting.
@@ -105,6 +117,7 @@ final class ViewPrefs {
         sort = defaults.string(forKey: "SortMode").flatMap { Self.librarySorts.contains($0) ? $0 : nil } ?? "Name"
         groupItems = defaults.object(forKey: "GroupItems") as? Bool ?? true
         autoGroups = defaults.object(forKey: "AutoGroups") as? Bool ?? true
+        foldedSections = Set(defaults.stringArray(forKey: "FoldedSections") ?? [])
         tryViewMode = Layout(rawValue: defaults.string(forKey: "TryViewMode") ?? "") ?? .grid
         trySort = defaults.string(forKey: "TrySort").flatMap { s in Self.trySorts.contains { $0.key == s } ? s : nil } ?? "recent"
         tryGroup = defaults.object(forKey: "TryGroup") as? Bool ?? true
@@ -137,6 +150,8 @@ final class ViewPrefs {
         backupFolder = defaults.string(forKey: "BackupFolder") ?? ""; backupEveryDays = [0, 1, 7].contains(defaults.object(forKey: "BackupEveryDays") as? Int ?? 0) ? (defaults.object(forKey: "BackupEveryDays") as? Int ?? 0) : 0
         backupKeep = number("BackupKeep", 10, 1...100)
         lastBackup = (defaults.object(forKey: "LastBackup") as? Double).flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil }
+        scanFolders = defaults.stringArray(forKey: "ScanFolders") ?? []; scanHideUnlikely = flag("ScanHideUnlikely", true)
+        scanLinks = defaults.dictionary(forKey: "ScanLinks") as? [String: String] ?? [:]; scanDismissed = defaults.dictionary(forKey: "ScanDismissed") as? [String: [String]] ?? [:]
         MacAssets.Arch.override = Self.arch(preferredArch)
         loading = false
     }
@@ -147,11 +162,11 @@ final class ViewPrefs {
 
     /// Puts every preference back to how a new install has it. (The library, the token and the sync setup are not touched.)
     func resetPreferences() {
-        let keep = ["SyncMode", "SyncFolder", "SyncGistId", "DeviceName", "DeviceId", "BackupFolder", "LanPairs", "FindMyDevices", "UpdatesTold"]
+        let keep = ["SyncMode", "SyncFolder", "SyncGistId", "DeviceName", "DeviceId", "BackupFolder", "LanPairs", "FindMyDevices", "UpdatesTold", "ScanLinks", "ScanDismissed"]
         for key in defaults.dictionaryRepresentation().keys where !keep.contains(key) && !key.hasPrefix("Apple") && !key.hasPrefix("NS") { defaults.removeObject(forKey: key) }
         let fresh = ViewPrefs(defaults: defaults)
         loading = true
-        viewMode = fresh.viewMode; sort = fresh.sort; groupItems = fresh.groupItems; autoGroups = fresh.autoGroups; tryViewMode = fresh.tryViewMode; trySort = fresh.trySort
+        viewMode = fresh.viewMode; sort = fresh.sort; groupItems = fresh.groupItems; autoGroups = fresh.autoGroups; foldedSections = fresh.foldedSections; tryViewMode = fresh.tryViewMode; trySort = fresh.trySort
         tryGroup = fresh.tryGroup; appearance = fresh.appearance; discoverMode = fresh.discoverMode; discoverCategory = fresh.discoverCategory
         discoverCompareWeek = fresh.discoverCompareWeek; discoverMacOnly = fresh.discoverMacOnly; discoverLight = fresh.discoverLight; discoverIntroSeen = fresh.discoverIntroSeen; starsUser = fresh.starsUser
         checkEveryHours = fresh.checkEveryHours; notifyOfUpdates = fresh.notifyOfUpdates; showMenuBar = fresh.showMenuBar; keepRunning = fresh.keepRunning
@@ -160,6 +175,7 @@ final class ViewPrefs {
         preferredArch = fresh.preferredArch; backupsKept = fresh.backupsKept; installFolder = fresh.installFolder; downloadFolder = fresh.downloadFolder
         keepDownloads = fresh.keepDownloads; markDownloaded = fresh.markDownloaded; verifyDownloads = fresh.verifyDownloads; useVirusTotal = fresh.useVirusTotal
         safetyHints = fresh.safetyHints; reduceMotion = fresh.reduceMotion; backupEveryDays = fresh.backupEveryDays; backupKeep = fresh.backupKeep
+        scanFolders = fresh.scanFolders; scanHideUnlikely = fresh.scanHideUnlikely
         loading = false
     }
 

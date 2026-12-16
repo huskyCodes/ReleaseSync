@@ -13,11 +13,13 @@ struct AppModels {
     let details: RepoDetailsModel
     let discover: DiscoverModel
     let scan: ScanModel
+    let importer: ImportModel
     let scheduler: UpdateScheduler
     let lan: LanModel
     let toasts: Toasts
     let activity: ActivityLog
     let nav: Navigator
+    let actions: AppActions
 
     /// The real app.
     static func live() -> AppModels {
@@ -67,8 +69,11 @@ struct AppModels {
     init(prefs: ViewPrefs, library: LibraryModel, install: InstallModel, discover: DiscoverModel, scan: ScanModel, lan: LanModel, toasts: Toasts, activity: ActivityLog, nav: Navigator? = nil) {
         self.prefs = prefs; self.library = library; self.install = install; self.discover = discover; self.scan = scan; self.lan = lan; self.toasts = toasts; self.activity = activity
         self.nav = nav ?? Navigator()
+        actions = AppActions(library: library, install: install, prefs: prefs, toasts: toasts, log: activity, nav: self.nav)
         add = AddModel(library: library, install: install, toasts: toasts, log: activity)
         details = RepoDetailsModel(library: library, toasts: toasts)
+        scan.connect(library: library, install: install, prefs: prefs, toasts: toasts, log: activity)
+        importer = ImportModel(library: library, install: install, add: add, scan: scan, toasts: toasts, log: activity)
         scheduler = UpdateScheduler(library: library, install: install, prefs: prefs, log: activity)
         library.syncConfig = { prefs.syncConfig }
         library.checkConcurrency = { prefs.parallelChecks }
@@ -89,6 +94,13 @@ struct AppModels {
         add.showOwner = { [weak discover] in discover?.showOwner(source: $0, login: $1) }
         add.opened = { [weak details] in details?.close() }
         add.picked = { [weak discover] in if discover?.choosingFor != nil { discover?.backToBrowse(); nav.show(.scan) } }        // back to the app it was picked for
+        actions.showDetails = { [weak details, weak library] app in
+            var info = RepoInfo()
+            info.source = app.source; info.ownerLogin = app.owner; info.name = app.repo; info.fullName = app.fullName
+            info.avatarUrl = library?.releases[app.key]?.meta?.avatarUrl
+            Task { await details?.open(info) }
+        }
+        actions.showDeveloper = { [weak discover] in discover?.showOwner(source: $0.source, login: $0.owner) }
         discover.prepare = { await library.prepareClient() }
         discover.showPage = { [weak add, weak details] in add?.close(); details?.close(); nav.closeDrawer(); nav.show(.discover) }
         discover.say = { toasts.show($0, $1) }
@@ -99,7 +111,7 @@ struct AppModels {
 extension View {
     /// Gives a screen every model it may ask for.
     func models(_ m: AppModels) -> some View {
-        environment(m.prefs).environment(m.library).environment(m.install).environment(m.add).environment(m.details).environment(m.discover).environment(m.scan).environment(m.scheduler)
-            .environment(m.lan).environment(m.toasts).environment(m.activity).environment(m.nav)
+        environment(m.prefs).environment(m.library).environment(m.install).environment(m.add).environment(m.details).environment(m.discover).environment(m.scan).environment(m.importer)
+            .environment(m.scheduler).environment(m.lan).environment(m.toasts).environment(m.activity).environment(m.nav).environment(m.actions)
     }
 }

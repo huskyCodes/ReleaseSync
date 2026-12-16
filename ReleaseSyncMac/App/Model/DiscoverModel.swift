@@ -230,6 +230,9 @@ final class DiscoverModel {
 
     // MARK: your stars
 
+    /// Goes straight to the Your stars tab (from an empty library).
+    func openStars() { prefs.discoverMode = .starred; showPage(); if isDemo { showing = .browse } else { load() } }
+
     /// Reads everything the person has starred (their stars are public, so no token is needed), then shows it.
     func syncStars() {
         guard !isDemo else { say("This is a demo, so nothing is looked up.", .info); return }
