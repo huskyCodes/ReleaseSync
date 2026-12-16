@@ -40,6 +40,8 @@ enum DemoLibrary {
             app("fake-labs", "clip-shelf", group: "Utilities"),
             app("example-org", "port-checker"),
             app("sample-dev", "tiny-server", source: "forgejo:git.example.test"),
+            app("sample-dev", "moved-away"),
+            app("sample-dev", "code-only") { $0.trackSource = true },
             app("demo-studio", "old-tool", hidden: true, note: "Replaced by something newer."),
             app("fake-labs", "pdf-stitch", source: "gitlab") { $0.ignoreUpdates = true; $0.skippedVersion = "2.1.0" },
         ]
@@ -94,7 +96,7 @@ enum DemoLibrary {
             InstallRecord(key: key, version: version, bundlePath: "/Applications/" + key.split(separator: "/").last! + ".app", bundleVersion: version, installedAt: now - Timestamp.days(days), assetName: "Demo.dmg", notarized: true)
         }
         return ["github:example-org/pixel-player": rec("github:example-org/pixel-player", "v2.3.0", days: 20), "github:example-org/quick-notes": rec("github:example-org/quick-notes", "v1.8.2", days: 5),
-                "github:fake-labs/disk-peek": rec("github:fake-labs/disk-peek", "v3.1.0", days: 40)]
+                "github:fake-labs/disk-peek": rec("github:fake-labs/disk-peek", "v3.1.0", days: 40), "github:sample-dev/code-only": rec("github:sample-dev/code-only", "main@1a2b3c4", days: 8)]
     }
 
     /// Made-up apps "found on this Mac" for the Scan page: linked, guessed at, in the library already, and unknown.
@@ -141,14 +143,14 @@ enum DemoLibrary {
             var list: [ReleaseSummary] = []
             var top = ReleaseSummary(); top.tag = tag; top.name = e.latestName; top.notes = notes; top.published = ago(days: days); top.prerelease = pre; top.url = e.releaseUrl; top.assets = assets
             list.append(top)
-            for (t, d, p) in history { var s = ReleaseSummary(); s.tag = t; s.published = ago(days: d); s.prerelease = p; s.url = "https://example.test/releases/" + t; list.append(s) }
+            for (t, d, p) in history { var s = ReleaseSummary(); s.tag = t; s.published = ago(days: d); s.prerelease = p; s.url = "https://example.test/releases/" + t; s.notes = "- Small fixes in " + t; s.assets = assets.map { var a = $0; a.name = a.name.replacingOccurrences(of: tag.trimmingCharacters(in: CharacterSet(charactersIn: "v")), with: t.trimmingCharacters(in: CharacterSet(charactersIn: "v"))); return a }; list.append(s) }
             e.releases = list
             return e
         }
         let notes = "## What's new\n- Faster start-up and a calmer interface\n- **Fixed** a crash when opening large files\n- Updated the translations\n\n## Known issues\n- Dark mode icons are being redrawn"
         var out: [String: AppRelease] = [:]
-        out["github:example-org/pixel-player"] = entry("v2.4.1", days: 3, notes: notes, assets: [asset("PixelPlayer-2.4.1-universal.dmg", mb: 48), asset("PixelPlayer-2.4.1-setup.exe", mb: 41)], desc: "A small, fast media player for video and audio.", stars: 12_400, history: [("v2.4.0", 20, false), ("v2.3.2", 51, false), ("v2.4.2-beta.1", 1, true)], language: "C++", topics: ["video", "audio"])
-        out["github:example-org/quick-notes"] = entry("v1.9.0", days: 9, notes: notes, assets: [asset("QuickNotes-1.9.0-macos-arm64.zip", mb: 22), asset("QuickNotes-1.9.0-windows-x64.zip", mb: 25)], desc: "Take notes and keep a to-do list without leaving the keyboard.", stars: 3_150, history: [("v1.8.0", 40, false)])
+        out["github:example-org/pixel-player"] = entry("v2.4.1", days: 3, notes: notes, assets: [asset("PixelPlayer-2.4.1-universal.dmg", mb: 48), asset("PixelPlayer-2.4.1-macos-arm64.zip", mb: 39), asset("PixelPlayer-2.4.1-setup.exe", mb: 41)], desc: "A small, fast media player for video and audio.", stars: 12_400, history: [("v2.4.0", 20, false), ("v2.3.0", 51, false), ("v2.4.2-beta.1", 1, true)], language: "C++", topics: ["video", "audio"])
+        out["github:example-org/quick-notes"] = entry("v1.9.0", days: 9, notes: notes, assets: [asset("QuickNotes-1.9.0-macos-arm64.zip", mb: 22), asset("QuickNotes-1.9.0-windows-x64.zip", mb: 25)], desc: "Take notes and keep a to-do list without leaving the keyboard.", stars: 3_150, history: [("v1.8.2", 40, false)])
         out["github:sample-dev/retro-launcher"] = entry("v1.8.0", days: 30, notes: "Adds controller profiles.", assets: [asset("RetroLauncher-1.8.0-win64.zip", mb: 60), asset("RetroLauncher-1.8.0-linux-x86_64.AppImage", mb: 62)], desc: "A front end for browsing and starting your game collection.", stars: 860)
         out["codeberg:sample-dev/tile-puzzle"] = entry("0.7.2", days: 70, notes: "Small fixes.", assets: [asset("tile-puzzle-0.7.2-macos-universal.zip", mb: 9)], desc: "A relaxing tile puzzle with hand-made levels.", stars: 95)
         out["github:demo-studio/frame-cutter"] = entry("v3.0.0-rc2", days: 2, notes: "Release candidate.", assets: [asset("FrameCutter-3.0.0-rc2.dmg", mb: 75)], desc: "Cut and join video clips without re-encoding.", stars: 5_900, history: [("v2.9.4", 25, false)], pre: true)
@@ -161,6 +163,10 @@ enum DemoLibrary {
         out["forgejo:git.example.test:sample-dev/tiny-server"] = broken
         out["github:demo-studio/old-tool"] = entry("v1.0.4", days: 400, notes: "Final release.", assets: [asset("OldTool-1.0.4.dmg", mb: 5)], desc: "Replaced by something newer.", stars: 12)
         out["gitlab:fake-labs/pdf-stitch"] = entry("v2.2.0", days: 6, notes: notes, assets: [asset("pdf-stitch-2.2.0-macos.dmg", mb: 18)], desc: "Merge and split PDF files from the command line or a small window.", stars: 410)
+        var moved = AppRelease(); moved.lastChecked = now - Timestamp.hours(1) / 6; moved.repoMissing = true
+        moved.lastError = "sample-dev/moved-away can't be found any more. It may have moved or been removed. If you know where it went, choose Change repository below. Your installed copy isn't affected."
+        out["github:sample-dev/moved-away"] = moved
+        out["github:sample-dev/code-only"] = entry("main@5397c0a", days: 2, notes: "Handle empty folders", assets: [asset("code-only-main-5397c0a.zip", mb: 0)], desc: "A set of scripts with no releases, followed through its source code.", stars: 75)
         // clip-shelf is left out on purpose: "not checked yet"
         return out
     }

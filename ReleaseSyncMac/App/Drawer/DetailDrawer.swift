@@ -1,20 +1,17 @@
+import AppKit
 import ReleaseSyncKit
 import SwiftUI
 
-/// The panel that slides in from the right with an app's details (the Windows `DetailDrawer`). Organizing (favorite, hidden, group, notes, removing)
-/// can be changed here once the person has let this Mac change their library; the rest is read-only for now.
+/// The panel that slides in from the right with an app's details, part by part in the order of the Windows `DetailDrawer`.
 struct DetailDrawer: View {
     @Environment(LibraryModel.self) private var model
-    @Environment(Toasts.self) private var toasts
     @Environment(InstallModel.self) private var install
-    @State private var askUninstall = false
+    @Environment(AppActions.self) private var actions
+    @Environment(ViewPrefs.self) private var prefs
+    /// Moves on when the install folder changes, so the words about it are read again.
+    @State private var folderChanges = 0
     let opened: SyncApp
     let close: () -> Void
-    @State private var noteText = ""
-    @State private var noteLoadedFor = ""
-    @State private var newGroup = ""
-    @State private var askNewGroup = false
-    @State private var askRemove = false
 
     init(app: SyncApp, close: @escaping () -> Void) { self.opened = app; self.close = close }
 
@@ -22,205 +19,151 @@ struct DetailDrawer: View {
     private var app: SyncApp { model.apps.first { $0.key == opened.key } ?? opened }
 
     var body: some View {
-        let facts = install.facts(app, model.releases[app.key])
+        let app = app, facts = actions.facts(app)
         VStack(spacing: 0) {
-            header(facts).padding(.top, 22).padding(.leading, 24).padding(.trailing, 16).padding(.bottom, 16)
+            header(app, facts).padding(.top, 22).padding(.leading, 24).padding(.trailing, 16).padding(.bottom, 16)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    if let d = facts.description { Text(d).font(.system(size: 13)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true).padding(.bottom, 18) }
-                    if let error = facts.error, !facts.hasRelease { problem(error) }
-                    label("VERSION")
-                    card {
-                        row("Installed", facts.isInstalled ? facts.installed! + (facts.versionUnrecognized ? "  (not a recent release)" : "") : "Not installed on this Mac")
-                        row("Latest release", facts.hasRelease ? facts.latestTag + (facts.info?.latestPrerelease == true ? "  (pre-release)" : "") : (facts.checked ? "None found" : "Not checked yet"))
-                        if let r = facts.info?.latestPublished { row("Released", r.friendlyAgo) }
-                        row("Last checked", facts.info?.lastChecked?.friendlyAgo ?? "Not yet", last: true)
-                    }
+                    actionRow(app, facts).padding(.bottom, 18)
+                    remarks(app, facts)
+                    version(app, facts)
                     onDevices
-                    actions(facts)
-                    if facts.hasRelease { notes(facts) }
-                    if let releases = facts.info?.releases, !releases.isEmpty { versions(releases, latest: facts.latestTag) }
-                    if facts.hasRelease { download(facts) }
-                    if model.canEdit { notesEditor } else if !isBlankText(app.note) { label("YOUR NOTES"); notesCard }
-                    label("ORGANIZE")
-                    if model.canEdit { organizeEditable } else { organizeReadOnly }
-                    label("OPTIONS")
-                    if model.canEdit { optionsEditable } else {
-                        card {
-                            row("Install", app.mode.friendlyName)
-                            row("Pre-releases", app.includePrereleases ? "Included" : "Not included")
-                            row("Updates", app.ignoreUpdates ? "Ignored" : "Watched")
-                            if let v = app.skippedVersion, !v.isEmpty { row("Skipped version", v) }
-                            if let p = app.assetPattern, !p.isEmpty { row("Preferred file", p) }
-                            row("Unsigned apps", app.trustUnsigned ? "Trusted" : "Not trusted", last: true)
-                        }
-                    }
-                    Text(model.canEdit ? "Changes here are saved to your library and shared with your other devices."
-                                       : "To change any of this, use ReleaseSync on your other device for now. The Mac app only reads your library (you can allow changes in Settings).")
-                        .font(.faint).foregroundStyle(Theme.faint).fixedSize(horizontal: false, vertical: true)
+                    releases(app, facts)
+                    organize(app)
+                    options(app, facts)
+                    notesAndTags(app)
+                    ending(app, facts)
                 }
                 .padding(.horizontal, 24).padding(.bottom, 28)
+                .id(app.key)
             }
         }
     }
 
-    // MARK: installing
+    private func change(_ what: @escaping (inout SyncDoc, Timestamp) -> Bool) { Task { await actions.change(what) } }
 
-    @ViewBuilder private func actions(_ facts: ReleaseFacts) -> some View {
-        let working = install.progress(for: app.key) != nil
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                InstallButton(app: app, facts: facts)
-                if facts.hasUpdate && !working && model.canEdit {
-                    let tag = facts.latestTag
-                    Button("Skip \(tag)") { change { LibraryEdits.setSkippedVersion(app.key, tag, in: &$0, now: $1) } }.buttonStyle(OutlineButtonStyle(height: 28))
-                        .help("Don't offer this version again. A newer one will still be offered.")
-                }
-                if facts.isInstalled && !working {
-                    Button("Open") { install.open(app) }.buttonStyle(OutlineButtonStyle(height: 28))
-                    Button("Show in Finder") { install.reveal(app) }.buttonStyle(OutlineButtonStyle(height: 28))
-                    if facts.hasRelease, facts.macAsset != nil, !facts.hasUpdate {
-                        Button("Reinstall") { Task { await install.install(app, info: facts.info, tag: facts.installed) } }.buttonStyle(OutlineButtonStyle(height: 28))
-                            .help("Download this version again and put it back in place")
+    // MARK: header
+
+    private func header(_ app: SyncApp, _ facts: ReleaseFacts) -> some View {
+        HStack(alignment: .top, spacing: 16) {
+            Avatar(name: app.title, size: 58, url: facts.avatarURL(allowed: !model.isDemo))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(app.title).font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(2)
+                if app.url != nil {
+                    Button { actions.openPage(app) } label: {
+                        HStack(spacing: 6) { Text(app.fullName).font(.system(size: 12.5, weight: .regular)).lineLimit(1).truncationMode(.middle); Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .semibold)) }
                     }
-                    Button("Uninstall") { askUninstall = true }.buttonStyle(OutlineButtonStyle(height: 28))
+                    .buttonStyle(LinkStyle()).help("Open on \(RepoLinks.sourceName(app.source))")
+                } else {
+                    Text(app.fullName).font(.system(size: 12.5)).foregroundStyle(Theme.dim).lineLimit(1).truncationMode(.middle)
                 }
+                if actions.showDetails != nil || (actions.showDeveloper != nil && app.source == "github") {
+                    HStack(spacing: 16) {
+                        if let show = actions.showDeveloper, app.source == "github" { Button { show(app) } label: { Label("More from this developer", systemImage: "person") }.buttonStyle(LinkStyle()) }
+                        if let show = actions.showDetails { Button { show(app) } label: { Label("Details", systemImage: "info.circle") }.buttonStyle(LinkStyle()) }
+                    }
+                    .padding(.top, 3)
+                }
+                HStack(spacing: 8) {
+                    Pill(text: facts.statusText, kind: facts.statusKind, dot: true)
+                    if app.source != "github" { Pill(text: RepoLinks.sourceName(app.source)) }
+                    if facts.stars > 0 {
+                        HStack(spacing: 4) {
+                            Image(systemName: "star.fill").font(.system(size: 11)).foregroundStyle(Theme.warn)
+                            Text(facts.stars.compact).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
+                        }
+                        .padding(.leading, 4).accessibilityElement(children: .ignore).accessibilityLabel("\(facts.stars) stars")
+                    }
+                }
+                .padding(.top, 7)
             }
-            if let why = facts.noInstallableFileText { Text(why).font(.faint).foregroundStyle(Theme.warn).fixedSize(horizontal: false, vertical: true) }
-            if let record = install.records[app.key], facts.isInstalled {
-                Text("Installed from \(record.assetName)" + (record.notarized == true ? ", signed and notarized" : ""))
-                    .font(.faint).foregroundStyle(Theme.faint)
-            }
-        }
-        .padding(.bottom, 22)
-        .confirmationDialog("Uninstall \(app.title)?", isPresented: $askUninstall, titleVisibility: .visible) {
-            Button("Move to Trash", role: .destructive) { Task { await install.uninstall(app) } }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("The app is moved to the Trash. Its settings and data are left alone.") }
-    }
-
-    // MARK: changing the library
-
-    private func change(_ what: @escaping (inout SyncDoc, Timestamp) -> Bool) {
-        Task { if let problem = await model.edit(what) { toasts.show(problem, .error) } }
-    }
-
-    private var organizeReadOnly: some View {
-        card {
-            row("Group", isBlankText(app.group) ? "Automatic" : app.group!)
-            row("Favorite", app.pinned ? "Yes" : "No")
-            row("Hidden", app.hidden ? "Yes" : "No", last: app.tagList.isEmpty)
-            tags
-        }
-    }
-
-    @ViewBuilder private var tags: some View {
-        if !app.tagList.isEmpty {
-            HStack(alignment: .top) {
-                Text("Tags").font(.dim).foregroundStyle(Theme.dim)
-                Spacer(minLength: 12)
-                ChipFlow { ForEach(app.tagList, id: \.self) { Pill(text: $0) } }.frame(maxWidth: 240, alignment: .trailing)
-            }.padding(.vertical, 9)
-        }
-    }
-
-    private var organizeEditable: some View {
-        let key = app.key
-        return VStack(alignment: .leading, spacing: 0) {
-            card {
-                HStack {
-                    Text("Group").font(.dim).foregroundStyle(Theme.dim)
-                    Spacer(minLength: 12)
-                    Menu {
-                        Button("Automatic") { change { LibraryEdits.setGroup(key, nil, in: &$0, now: $1) } }
-                        Divider()
-                        ForEach(model.customGroups, id: \.self) { g in Button(g) { change { LibraryEdits.setGroup(key, g, in: &$0, now: $1) } } }
-                        Divider()
-                        Button("New group…") { newGroup = ""; askNewGroup = true }
-                    } label: { Text(isBlankText(app.group) ? "Automatic" : app.group!).font(.system(size: 13, weight: .semibold)) }
-                    .menuStyle(.button).buttonStyle(.plain).fixedSize()
-                }.padding(.vertical, 9)
-                Divider().overlay(Theme.line.opacity(0.6))
-                Toggle("Favorite", isOn: Binding(get: { app.pinned }, set: { on in change { LibraryEdits.setFavorite(key, on, in: &$0, now: $1) } }))
-                    .toggleStyle(.switch).font(.dim).padding(.vertical, 9)
-                Divider().overlay(Theme.line.opacity(0.6))
-                Toggle("Hidden", isOn: Binding(get: { app.hidden }, set: { on in change { LibraryEdits.setHidden(key, on, in: &$0, now: $1) } }))
-                    .toggleStyle(.switch).font(.dim).padding(.vertical, 9)
-                tags
-            }
-            Button(role: .destructive) { askRemove = true } label: { Label("Remove from my library", systemImage: "trash") }
-                .buttonStyle(OutlineButtonStyle()).padding(.bottom, 22)
-        }
-        .alert("New group", isPresented: $askNewGroup) {
-            TextField("Group name", text: $newGroup)
-            Button("Create") { let name = newGroup; change { LibraryEdits.setGroup(key, name, in: &$0, now: $1) } }
-            Button("Cancel", role: .cancel) {}
-        }
-        .confirmationDialog("Remove \(app.title) from your library?", isPresented: $askRemove, titleVisibility: .visible) {
-            Button("Remove", role: .destructive) { change { LibraryEdits.removeApp(key, in: &$0, now: $1) } }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("It is removed on all your devices. You can add it again later.") }
-    }
-
-    private var optionsEditable: some View {
-        let key = app.key
-        return card {
-            Toggle("Include pre-releases", isOn: Binding(get: { app.includePrereleases }, set: { on in change { LibraryEdits.setIncludePrereleases(key, on, in: &$0, now: $1) } }))
-                .toggleStyle(.switch).font(.dim).padding(.vertical, 9)
-            Divider().overlay(Theme.line.opacity(0.6))
-            Toggle("Update automatically", isOn: Binding(get: { app.autoUpdate }, set: { on in change { LibraryEdits.setAutoUpdate(key, on, in: &$0, now: $1) } }))
-                .toggleStyle(.switch).font(.dim).padding(.vertical, 9)
-            Divider().overlay(Theme.line.opacity(0.6))
-            Toggle("Ignore updates", isOn: Binding(get: { app.ignoreUpdates }, set: { on in change { LibraryEdits.setIgnoreUpdates(key, on, in: &$0, now: $1) } }))
-                .toggleStyle(.switch).font(.dim).padding(.vertical, 9)
-            Divider().overlay(Theme.line.opacity(0.6))
-            Toggle("Don't ask before installing it unsigned", isOn: Binding(get: { app.trustUnsigned }, set: { on in change { LibraryEdits.setTrustUnsigned(key, on, in: &$0, now: $1) } }))
-                .toggleStyle(.switch).font(.dim).padding(.vertical, 9)
-            if let v = app.skippedVersion, !v.isEmpty {
-                Divider().overlay(Theme.line.opacity(0.6))
-                HStack {
-                    Text("Skipped version").font(.dim).foregroundStyle(Theme.dim); Spacer()
-                    Text(v).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-                    Button("Stop skipping") { change { LibraryEdits.setSkippedVersion(key, nil, in: &$0, now: $1) } }.buttonStyle(OutlineButtonStyle(height: 24))
-                }.padding(.vertical, 9)
-            }
-            if let p = app.assetPattern, !p.isEmpty {
-                Divider().overlay(Theme.line.opacity(0.6))
-                HStack {
-                    Text("Preferred file").font(.dim).foregroundStyle(Theme.dim); Spacer(minLength: 12)
-                    Text(p).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Theme.faint).lineLimit(1).truncationMode(.middle)
-                    Button("Reset") { change { LibraryEdits.setAssetPattern(key, nil, in: &$0, now: $1) } }.buttonStyle(OutlineButtonStyle(height: 24))
-                }.padding(.vertical, 9)
+            Spacer(minLength: 0)
+            HStack(spacing: 0) {
+                MoreButton(app: app, size: 34, offersDetails: false)
+                IconButton(symbol: "xmark", help: "Close (Esc)", action: close)
             }
         }
     }
 
-    private var notesEditor: some View {
-        let key = app.key
-        return VStack(alignment: .leading, spacing: 0) {
-            label("YOUR NOTES")
-            TextEditor(text: $noteText).font(.system(size: 12.5)).scrollContentBackground(.hidden).frame(minHeight: 70, maxHeight: 140)
-                .padding(10).background(Theme.input, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
-            HStack {
-                Spacer()
-                Button("Save note") { let text = noteText; change { LibraryEdits.setNote(key, text, in: &$0, now: $1) } }
-                    .buttonStyle(OutlineButtonStyle(height: 30)).disabled(noteText.trimmingCharacters(in: .whitespacesAndNewlines) == (app.note ?? ""))
-            }.padding(.top, 8).padding(.bottom, 22)
+    // MARK: what can be done now
+
+    @ViewBuilder private func actionRow(_ app: SyncApp, _ facts: ReleaseFacts) -> some View {
+        if let progress = install.progress(for: app.key) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 12) {
+                    if let f = progress.fraction { ProgressView(value: min(max(f, 0), 1)) } else { ProgressView().progressViewStyle(.linear) }
+                    Button("Cancel") { install.cancel(app) }.buttonStyle(SoftButtonStyle())
+                }
+                .tint(Theme.accent)
+                Text(progress.text).font(.faint).foregroundStyle(Theme.faint).lineLimit(2)
+            }
+        } else {
+            let checking = actions.checking.contains(app.key)
+            ChipFlow(spacing: 8) {
+                if facts.actionText != nil { AppActionButton(app: app, facts: facts, height: 38) }
+                if facts.isInstalled && install.canOpen(app) { Button(facts.openText) { actions.open(app) }.buttonStyle(OutlineButtonStyle(height: 38)) }
+                if facts.hasUpdate { Button("Skip this version") { Task { await actions.toggleSkip(app) } }.buttonStyle(OutlineButtonStyle(height: 38)).help("Skip \(facts.latestTag). A newer one will still be offered.") }
+                if facts.isSkipped { Button("Stop skipping") { Task { await actions.toggleSkip(app) } }.buttonStyle(OutlineButtonStyle(height: 38)) }
+                if !facts.hasUpdate && actions.canReinstall(app) { Button(facts.againText) { actions.askReinstall(app) }.buttonStyle(OutlineButtonStyle(height: 38)) }
+                Button { Task { await actions.check(app) } } label: {
+                    HStack(spacing: 8) {
+                        if checking { ProgressView().controlSize(.mini) } else { Image(systemName: "arrow.clockwise").font(.system(size: 12, weight: .medium)) }
+                        Text(checking ? "Checking…" : "Check now")
+                    }
+                }
+                .buttonStyle(OutlineButtonStyle(height: 38)).disabled(checking).help("Check this app for updates")
+            }
         }
-        .onAppear { loadNote() }
-        .onChange(of: opened.key) { _, _ in loadNote() }
     }
 
-    private func loadNote() { noteText = app.note ?? ""; noteLoadedFor = app.key }
+    @ViewBuilder private func remarks(_ app: SyncApp, _ facts: ReleaseFacts) -> some View {
+        if app.trackSource { DrawerNote(text: facts.sourceWords(folder: install.customFolder(for: app.key)), symbol: "chevron.left.forwardslash.chevron.right") }
+        if let d = facts.description { Text(d).font(.system(size: 13)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true).textSelection(.enabled).padding(.bottom, 18) }
+        if let error = facts.error {
+            DrawerNote(text: error, symbol: "exclamationmark.triangle.fill", isProblem: true) {
+                // a project that moved, or one with no releases at all: the fix is one click away
+                if facts.info?.repoMissing == true { Button("Change repository…") { actions.changeRepository(app) }.buttonStyle(SoftButtonStyle()) }
+                if facts.couldFollowSource { Button("Follow source code instead") { Task { await actions.toggleSource(app) } }.buttonStyle(SoftButtonStyle()).disabled(actions.checking.contains(app.key)) }
+            }
+        }
+        if let why = facts.noInstallableFileText { DrawerNote(text: why) }
+    }
 
-    // MARK: pieces
+    // MARK: versions
+
+    @ViewBuilder private func version(_ app: SyncApp, _ facts: ReleaseFacts) -> some View {
+        DrawerLabel("VERSION").padding(.bottom, 8)
+        VStack(spacing: 0) {
+            row("Installed", facts.isInstalled ? facts.installed! : "Not installed")
+            row(facts.latestWord, facts.hasRelease ? facts.latestTag + (facts.info?.latestPrerelease == true ? "  (pre-release)" : "") : "None")
+            row(facts.releasedWord, facts.info?.latestPublished?.friendlyAgo ?? "Unknown")
+            row("Last checked", facts.info?.lastChecked?.friendlyAgo ?? "Never", last: true)
+        }
+        .card(padding: EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+        if facts.isInstalled, let record = install.records[app.key], let words = Self.origin(record) {
+            Text(words).font(.faint).foregroundStyle(Theme.faint).fixedSize(horizontal: false, vertical: true).textSelection(.enabled).padding(.top, 8)
+        }
+        Spacer().frame(height: 22)
+        if facts.versionUnrecognized && !app.trackSource {      // source code is never "one of its releases"
+            DrawerNote(text: facts.unrecognizedWords) { Button("Mark as installed (\(facts.latestTag))") { Task { await actions.markInstalled(app) } }.buttonStyle(SoftButtonStyle()).disabled(actions.isBusy(app)) }
+        }
+    }
+
+    /// Where the installed copy came from and what checking it showed.
+    static func origin(_ record: InstallRecord) -> String? {
+        if record.assetName.isEmpty { return nil }
+        if record.assetName.hasPrefix("(") { return "It was already on this Mac when ReleaseSync started keeping it up to date." }
+        var checks: [String] = []
+        if let signer = record.signer, !signer.isEmpty { checks.append("signed by \(signer)") }
+        if record.notarized == true { checks.append("notarized by Apple") }
+        return "Installed from \(record.assetName)" + (checks.isEmpty ? "." : ", " + checks.joined(separator: " and ") + ".")
+    }
 
     /// Where this app is installed on the person's other devices, as those devices report it.
     @ViewBuilder private var onDevices: some View {
         let installs = DeviceInventory.installs(of: app.key, on: model.devices, peers: model.peers)
         if !installs.isEmpty {
-            label("ON YOUR DEVICES")
+            DrawerLabel("ON YOUR DEVICES").padding(.bottom, 8)
             VStack(spacing: 0) {
                 ForEach(Array(installs.enumerated()), id: \.element.id) { i, item in
                     VStack(spacing: 0) {
@@ -240,130 +183,140 @@ struct DetailDrawer: View {
         }
     }
 
-    private func header(_ facts: ReleaseFacts) -> some View {
-        HStack(alignment: .top, spacing: 16) {
-            Avatar(name: app.title, size: 58, url: facts.avatarURL(allowed: !model.isDemo))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(app.title).font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(2)
-                if let url = app.url {
-                    Link(destination: url) {
-                        HStack(spacing: 6) { Text(app.fullName).font(.system(size: 12.5)); Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .semibold)) }
-                    }
-                    .foregroundStyle(Theme.accentText).help("Open on \(RepoLinks.sourceName(app.source))")
-                } else {
-                    Text(app.fullName).font(.system(size: 12.5)).foregroundStyle(Theme.dim)
-                }
-                HStack(spacing: 8) {
-                    Pill(text: facts.statusText, kind: facts.statusKind, dot: true)
-                    Pill(text: RepoLinks.sourceName(app.source))
-                    if facts.stars > 0 {
-                        HStack(spacing: 4) {
-                            Image(systemName: "star.fill").font(.system(size: 11)).foregroundStyle(Theme.warn)
-                            Text(facts.stars.compact).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
-                        }.padding(.leading, 4)
-                    }
-                }
-                .padding(.top, 7)
-            }
-            Spacer(minLength: 0)
-            IconButton(symbol: "xmark", help: "Close (Esc)", action: close)
-        }
-    }
-
-    private func problem(_ text: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.danger).padding(.top, 2)
-            Text(text).font(.system(size: 13)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 14).padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.dangerSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .padding(.bottom, 18)
-    }
-
-    private func notes(_ facts: ReleaseFacts) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+    @ViewBuilder private func releases(_ app: SyncApp, _ facts: ReleaseFacts) -> some View {
+        if facts.hasRelease {
             HStack {
-                label("WHAT'S NEW", bottom: 0)
+                DrawerLabel(facts.notesTitle)
                 Spacer()
-                if let u = facts.info?.releaseUrl, let url = URL(string: u), url.scheme == "https" {
-                    Link("Full release page", destination: url).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accentText)
-                }
+                if let page = actions.releasesPage(app) { Button(facts.pageText) { actions.openLink(page) }.buttonStyle(LinkStyle()) }
             }
             .padding(.bottom, 8)
-            let text = Fmt.stripMarkdown(facts.info?.latestNotes)
-            Text(text.isEmpty ? "No release notes were provided." : text).font(.system(size: 12.5)).foregroundStyle(Theme.dim).lineSpacing(4).textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading).card(padding: EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16)).padding(.bottom, 22)
-        }
-    }
-
-    private func versions(_ releases: [ReleaseSummary], latest: String) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            label("ALL VERSIONS")
-            VStack(spacing: 0) {
-                ForEach(Array(releases.enumerated()), id: \.offset) { i, r in
-                    HStack(spacing: 8) {
-                        Text(r.tag).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                        if r.prerelease { Pill(text: "pre-release", kind: .warn) }
-                        if r.tag == latest { Pill(text: "latest", kind: .accent) }
-                        Spacer(minLength: 8)
-                        if let p = r.published { Text(p.friendlyAgo).font(.faint).foregroundStyle(Theme.faint) }
-                        versionButton(r)
-                        if let u = r.url, let url = URL(string: u), url.scheme == "https" {
-                            Link(destination: url) { Image(systemName: "arrow.up.right.square").font(.system(size: 12)).foregroundStyle(Theme.dim) }.help("Open this release")
-                        }
-                    }
-                    .padding(.vertical, 8)
-                    if i < releases.count - 1 { Divider().overlay(Theme.line.opacity(0.6)) }
-                }
+            ScrollView {
+                Text(facts.notesBody).font(.system(size: 12.5)).foregroundStyle(Theme.dim).lineSpacing(4).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 14)
             }
-            .card(padding: EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)).padding(.bottom, 22)
+            .frame(maxHeight: 260).fixedSize(horizontal: false, vertical: true)
+            .card(padding: EdgeInsets()).padding(.bottom, 22)
         }
+        DrawerLabel("ALL VERSIONS").padding(.bottom, 8)
+        ReleasePicker(facts: facts).card(padding: EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16)).padding(.bottom, 22)
+        if facts.hasRelease && !app.trackSource { download(app, facts) }
     }
 
-    /// Installs that exact version: a newer one, the same one again, or an older one to roll back to.
-    @ViewBuilder private func versionButton(_ r: ReleaseSummary) -> some View {
-        let facts = install.facts(app, model.releases[app.key])
-        if install.progress(for: app.key) == nil, MacAssets.pick(r.assets, pattern: app.assetPattern) != nil, r.tag != facts.installed || facts.isInstalled {
-            let title: String = {
-                guard let have = facts.installed else { return "Install" }
-                if r.tag == have { return "Reinstall" }
-                return facts.isNewer(r.tag, than: have) ? "Update to this" : "Roll back"
-            }()
-            Button(title) { Task { await install.install(app, info: facts.info, tag: r.tag) } }.buttonStyle(OutlineButtonStyle(height: 24))
-        }
+    /// Which file updates use. A chosen one is remembered as a pattern, so it also matches later versions.
+    @ViewBuilder private func download(_ app: SyncApp, _ facts: ReleaseFacts) -> some View {
+        let files = MacAssets.choices(facts.info?.assets), automatic = ""
+        let chosen = isBlankText(app.assetPattern) ? automatic : facts.macAsset?.name ?? automatic
+        DrawerLabel("DOWNLOAD").padding(.bottom, 8)
+        SortMenu(choices: [("Automatic (recommended)", automatic)] + files.map { (ReleasePick.label($0), $0.name) },
+                 selection: Binding(get: { chosen }, set: { name in
+                     let pattern = name.isEmpty ? nil : AddModel.assetPattern(for: name)
+                     change { LibraryEdits.setAssetPattern(app.key, pattern, in: &$0, now: $1) }
+                 }), help: "The file to install", width: nil)
+        (Text("Will install: ") + Text(facts.macAsset?.name ?? "No compatible Mac file found").fontWeight(.semibold))
+            .font(.faint).foregroundStyle(Theme.faint).fixedSize(horizontal: false, vertical: true).textSelection(.enabled).padding(.top, 8).padding(.bottom, 22)
     }
 
-    private func download(_ facts: ReleaseFacts) -> some View {
+    // MARK: organizing and options
+
+    @ViewBuilder private func organize(_ app: SyncApp) -> some View {
+        DrawerLabel("ORGANIZE").padding(.bottom, 8)
+        HStack(spacing: 8) {
+            SortMenu(choices: groupChoices(app), selection: Binding(get: { app.group ?? "" }, set: { name in Task { await actions.moveToGroup(app, name) } }), help: "Group", width: nil)
+            Button("New group") { actions.askNewGroup(for: app) }.buttonStyle(OutlineButtonStyle(height: 36)).fixedSize()
+            StarButton(app: app, size: 36)
+        }
+        SavedField(hint: "Name to show instead of \(app.repo)", saved: app.displayName ?? "") { name in change { LibraryEdits.setDisplayName(app.key, name, in: &$0, now: $1) } }
+            .padding(.top, 8).padding(.bottom, 22)
+    }
+
+    /// The groups to choose from, always with the one the app is in (it may be a type that automatic groups no longer show).
+    private func groupChoices(_ app: SyncApp) -> [(name: String, key: String)] {
+        let all = actions.groupChoices.map { (name: $0.title, key: $0.name) }
+        guard let group = app.group, !all.contains(where: { $0.key == group }) else { return all }
+        return all + [(group, group)]
+    }
+
+    @ViewBuilder private func options(_ app: SyncApp, _ facts: ReleaseFacts) -> some View {
+        DrawerLabel("OPTIONS").padding(.bottom, 2)
+        if !app.trackSource { option("Include pre-releases", "Track beta and nightly builds too.", app.includePrereleases) { on in Task { await actions.setPrereleases(app, on) } } }      // source code has none
+        option("Ignore updates", "Keep this app at its current version.", app.ignoreUpdates) { on in change { LibraryEdits.setIgnoreUpdates(app.key, on, in: &$0, now: $1) } }
+        option("Update automatically", "Install new versions as soon as they appear.", app.autoUpdate) { on in change { LibraryEdits.setAutoUpdate(app.key, on, in: &$0, now: $1) } }
+        if !app.trackSource {
+            option("Trust it unsigned", "Don't ask before installing this app when it isn't signed or notarized.", app.trustUnsigned) { on in change { LibraryEdits.setTrustUnsigned(app.key, on, in: &$0, now: $1) } }
+        }
+        let folder = install.customFolder(for: app.key)
         VStack(alignment: .leading, spacing: 0) {
-            label("DOWNLOAD")
-            VStack(alignment: .leading, spacing: 8) {
-                if let asset = facts.macAsset {
-                    Label {
-                        Text(asset.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(2).textSelection(.enabled)
-                    } icon: { Image(systemName: "arrow.down.circle").foregroundStyle(Theme.accentText) }
-                    Text("This is the file ReleaseSync would use on this Mac" + (asset.size > 0 ? " (\(Fmt.size(asset.size)))." : ".")).font(.faint).foregroundStyle(Theme.faint)
-                } else {
-                    Label("No download for the Mac in this release", systemImage: "exclamationmark.triangle.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.warn)
-                    Text("ReleaseSync looks for a .dmg, .pkg or .zip made for macOS. Other systems' files are left out.").font(.faint).foregroundStyle(Theme.faint)
-                }
+            heading("Install folder", "Used the next time it's installed. The copy that's installed now isn't moved.")
+            Text(folder.map(AppActions.short) ?? defaultFolder(app)).font(.system(size: 12.5)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true).textSelection(.enabled).padding(.bottom, 8)
+            HStack(spacing: 8) {
+                Button("Choose a folder…") { Task { await actions.chooseInstallFolder(app); folderChanges += 1 } }.buttonStyle(SoftButtonStyle())
+                if folder != nil { Button("Use the default") { actions.resetInstallFolder(app); folderChanges += 1 }.buttonStyle(OutlineButtonStyle()) }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .card(padding: EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16)).padding(.bottom, 22)
+        }
+        .padding(.top, 14)
+        .id(folderChanges)
+        let backups = install.backups(for: app)
+        if !backups.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                heading("Backups", "Copies ReleaseSync kept when it replaced this app. Restoring puts the saved one back.")
+                BackupList(backups: backups, restore: { actions.askRestore($0, of: app) }, openFolder: { NSWorkspace.shared.open($0) })
+            }
+            .padding(.top, 18)
         }
     }
 
-    private var notesCard: some View {
-        Text(app.note ?? "").font(.system(size: 12.5)).foregroundStyle(Theme.dim).lineSpacing(3).textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading).card(padding: EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
-            .padding(.bottom, 22)
+    private func defaultFolder(_ app: SyncApp) -> String {
+        if app.trackSource { return "Default: its own folder for source code" }
+        return prefs.installFolder.isEmpty ? "Default: the Applications folder" : "Default: " + (prefs.installFolder as NSString).abbreviatingWithTildeInPath
     }
 
-    private func label(_ text: String, bottom: CGFloat = 8) -> some View {
-        Text(text).font(.label).foregroundStyle(Theme.faint).padding(.bottom, bottom)
+    private func option(_ title: String, _ detail: String, _ on: Bool, set: @escaping (Bool) -> Void) -> some View {
+        VStack(spacing: 0) {
+            SwitchRow(title: title, detail: detail, isOn: Binding(get: { on }, set: set)).accessibilityElement(children: .combine)
+            SettingsDivider()
+        }
     }
 
-    private func card<C: View>(@ViewBuilder _ content: () -> C) -> some View {
-        VStack(spacing: 0, content: content).card(padding: EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)).padding(.bottom, 22)
+    private func heading(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+            Text(detail).font(.faint).foregroundStyle(Theme.faint).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.bottom, 8)
+    }
+
+    @ViewBuilder private func notesAndTags(_ app: SyncApp) -> some View {
+        DrawerLabel("YOUR NOTES").padding(.top, 24).padding(.bottom, 8)
+        SavedField(hint: "Why you track it, how you use it, who recommended it…", saved: app.note ?? "", tall: true) { text in change { LibraryEdits.setNote(app.key, text, in: &$0, now: $1) } }
+        SavedField(hint: "Tags, separated by commas  (e.g. work, emulator, favorite)", saved: app.tags ?? "") { text in change { LibraryEdits.setTags(app.key, text, in: &$0, now: $1) } }.padding(.top, 8)
+        if !app.tagList.isEmpty { ChipFlow { ForEach(app.tagList, id: \.self) { Pill(text: $0, kind: .accent) } }.padding(.top, 8) }
+    }
+
+    // MARK: the rest
+
+    @ViewBuilder private func ending(_ app: SyncApp, _ facts: ReleaseFacts) -> some View {
+        let busy = actions.isBusy(app), here = facts.isInstalled && install.canOpen(app)
+        VStack(spacing: 8) {
+            if facts.hasRelease && facts.installed != facts.latestTag { wide("Mark as installed (\(facts.latestTag))") { Task { await actions.markInstalled(app) } }.disabled(busy) }
+            if !here && !app.trackSource { wide("Already on this Mac? Show where it is…") { Task { await actions.locate(app) } }.disabled(busy) }
+            wide(facts.followText) { Task { await actions.toggleSource(app) } }.disabled(busy || actions.checking.contains(app.key))
+            wide("Wrong project? Change repository…") { actions.changeRepository(app) }.disabled(busy)
+            wide("Find a better match") { actions.findBetterMatch(app) }.disabled(busy)
+            if here {
+                wide("Show in Finder") { actions.showLocation(app) }
+                wide("Move to another folder…") { Task { await actions.move(app) } }.disabled(busy)
+            }
+            if facts.isInstalled { wide("Uninstall from this Mac") { actions.askUninstall(app) }.disabled(busy) }
+            wide(app.hidden ? "Unhide" : "Hide from library") { Task { await actions.toggleHidden(app) } }
+            Button { actions.askRemove(app) } label: { Text(facts.isInstalled ? "Stop tracking (keeps it installed)" : "Stop tracking").frame(maxWidth: .infinity, alignment: .leading) }
+                .buttonStyle(DangerButtonStyle(height: 38)).disabled(busy)
+        }
+        .padding(.top, 30)
+    }
+
+    private func wide(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Text(title).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading) }.buttonStyle(OutlineButtonStyle(height: 38))
     }
 
     private func row(_ name: String, _ value: String, last: Bool = false) -> some View {
@@ -371,7 +324,7 @@ struct DetailDrawer: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(name).font(.dim).foregroundStyle(Theme.dim)
                 Spacer(minLength: 12)
-                Text(value).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(2).multilineTextAlignment(.trailing).textSelection(.enabled)
+                Text(value).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
             }
             .padding(.vertical, 9)
             if !last { Divider().overlay(Theme.line.opacity(0.6)) }

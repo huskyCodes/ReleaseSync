@@ -7,7 +7,7 @@ import ReleaseSyncKit
 enum LibraryLayout {
     static let ungrouped = "Ungrouped"
 
-    enum Status: Hashable { case all, favorites, noMacBuild, updates, hidden }
+    enum Status: Hashable { case all, favorites, updates, installed, notInstalled, noMacBuild, hidden }
 
     struct Section: Identifiable, Equatable {
         var id: String { title }
@@ -27,7 +27,7 @@ enum LibraryLayout {
         var chips: [GroupChip] = []
         /// The person's own groups that have nothing in them yet (shown so they don't seem to vanish).
         var emptyGroups: [String] = []
-        var total = 0, favorites = 0, hidden = 0, noMacBuild = 0, updates = 0
+        var total = 0, favorites = 0, hidden = 0, noMacBuild = 0, updates = 0, installed = 0
     }
 
     /// The group an app is shown under: its own group, else (when automatic groups are on) its type, else "Ungrouped".
@@ -39,8 +39,9 @@ enum LibraryLayout {
         return Categorizer.categorize(name: app.repo, description: info?.meta?.description, topics: info?.meta?.topics, language: info?.meta?.language)
     }
 
+    /// `installed` and `updatesWaiting` are about the place the library is being looked at for: this Mac, or the device chosen in the toolbar.
     static func layout(apps: [SyncApp], customGroups: [String], releases: [String: AppRelease] = [:], status: Status, groupFilter: String?, query: String, sort: String, groupItems: Bool, autoGroups: Bool,
-                       installedOnDevice: Set<String>? = nil, updatesWaiting: Set<String> = []) -> Result {
+                       installedOnDevice: Set<String>? = nil, installed: Set<String> = [], updatesWaiting: Set<String> = []) -> Result {
         func noMac(_ a: SyncApp) -> Bool { ReleaseFacts(a, releases[a.key]).hasMacBuild == false }
         var r = Result()
         r.total = apps.filter { !$0.hidden }.count
@@ -48,6 +49,7 @@ enum LibraryLayout {
         r.hidden = apps.filter(\.hidden).count
         r.noMacBuild = apps.filter { !$0.hidden && noMac($0) }.count
         r.updates = apps.filter { !$0.hidden && updatesWaiting.contains($0.key) }.count
+        r.installed = apps.filter { !$0.hidden && installed.contains($0.key) }.count
 
         // group chips count what the status filter shows
         // (a chosen device narrows everything: only what is installed there)
@@ -71,6 +73,7 @@ enum LibraryLayout {
             if status == .favorites && !a.pinned { return false }
             if status == .noMacBuild && !noMac(a) { return false }
             if status == .updates && !updatesWaiting.contains(a.key) { return false }
+            if (status == .installed || status == .notInstalled) && installed.contains(a.key) != (status == .installed) { return false }
             return matches(a, q, autoGroups, releases[a.key])
         }
 
@@ -81,6 +84,10 @@ enum LibraryLayout {
                 if sort == "Recently updated" {
                     let (x, y) = (releases[a.key]?.latestPublished?.ticks ?? 0, releases[b.key]?.latestPublished?.ticks ?? 0)
                     if x != y { return x > y }
+                }
+                if sort == "Status" {
+                    let (x, y) = (updatesWaiting.contains(a.key), updatesWaiting.contains(b.key))
+                    if x != y { return x }
                 }
                 return a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
             }

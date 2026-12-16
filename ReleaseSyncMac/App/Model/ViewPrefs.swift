@@ -10,7 +10,7 @@ final class ViewPrefs {
     enum Layout: String { case grid = "Grid", list = "List" }
     enum Appearance: String, CaseIterable { case system = "System", dark = "Dark", light = "Light" }
 
-    static let librarySorts = ["Name", "Recently updated", "Recently added"]
+    static let librarySorts = ["Name", "Recently updated", "Recently added", "Status"]
     static let trySorts: [(name: String, key: String)] = [("Recently saved", "recent"), ("Oldest first", "oldest"), ("Name A–Z", "name"), ("Most stars", "stars"), ("Type", "type")]
 
     private let defaults: UserDefaults
@@ -20,6 +20,8 @@ final class ViewPrefs {
     var sort = "Name" { didSet { save("SortMode", sort) } }
     var groupItems = true { didSet { save("GroupItems", groupItems) } }
     var autoGroups = true { didSet { save("AutoGroups", autoGroups) } }
+    /// The library's sections that are folded, by name.
+    var foldedSections = Set<String>() { didSet { save("FoldedSections", foldedSections.sorted()) } }
     var tryViewMode = Layout.grid { didSet { save("TryViewMode", tryViewMode.rawValue) } }
     var trySort = "recent" { didSet { save("TrySort", trySort) } }
     var tryGroup = true { didSet { save("TryGroup", tryGroup) } }
@@ -113,6 +115,7 @@ final class ViewPrefs {
         sort = defaults.string(forKey: "SortMode").flatMap { Self.librarySorts.contains($0) ? $0 : nil } ?? "Name"
         groupItems = defaults.object(forKey: "GroupItems") as? Bool ?? true
         autoGroups = defaults.object(forKey: "AutoGroups") as? Bool ?? true
+        foldedSections = Set(defaults.stringArray(forKey: "FoldedSections") ?? [])
         tryViewMode = Layout(rawValue: defaults.string(forKey: "TryViewMode") ?? "") ?? .grid
         trySort = defaults.string(forKey: "TrySort").flatMap { s in Self.trySorts.contains { $0.key == s } ? s : nil } ?? "recent"
         tryGroup = defaults.object(forKey: "TryGroup") as? Bool ?? true
@@ -160,7 +163,7 @@ final class ViewPrefs {
         for key in defaults.dictionaryRepresentation().keys where !keep.contains(key) && !key.hasPrefix("Apple") && !key.hasPrefix("NS") { defaults.removeObject(forKey: key) }
         let fresh = ViewPrefs(defaults: defaults)
         loading = true
-        viewMode = fresh.viewMode; sort = fresh.sort; groupItems = fresh.groupItems; autoGroups = fresh.autoGroups; tryViewMode = fresh.tryViewMode; trySort = fresh.trySort
+        viewMode = fresh.viewMode; sort = fresh.sort; groupItems = fresh.groupItems; autoGroups = fresh.autoGroups; foldedSections = fresh.foldedSections; tryViewMode = fresh.tryViewMode; trySort = fresh.trySort
         tryGroup = fresh.tryGroup; appearance = fresh.appearance; discoverMode = fresh.discoverMode; discoverCategory = fresh.discoverCategory
         discoverCompareWeek = fresh.discoverCompareWeek; discoverMacOnly = fresh.discoverMacOnly; discoverLight = fresh.discoverLight; discoverIntroSeen = fresh.discoverIntroSeen
         checkEveryHours = fresh.checkEveryHours; notifyOfUpdates = fresh.notifyOfUpdates; showMenuBar = fresh.showMenuBar; keepRunning = fresh.keepRunning
