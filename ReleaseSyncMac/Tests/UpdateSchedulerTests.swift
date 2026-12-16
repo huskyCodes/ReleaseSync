@@ -48,4 +48,36 @@ final class UpdateSchedulerTests: XCTestCase {
         XCTAssertEqual(quietTold, 0)
         XCTAssertTrue(log.entries.contains { $0.text.contains("1 update available") })
     }
+
+    func testTheScheduleFollowsTheSettingAndTheLastCheck() {
+        let d = defaults(), prefs = ViewPrefs(defaults: d), m = AppModels.blank()
+        let s = UpdateScheduler(library: m.library, install: m.install, prefs: prefs, log: m.activity, defaults: d)
+        let now = Date()
+        XCTAssertFalse(s.isCheckDue(now: now.addingTimeInterval(5 * 3600))); XCTAssertTrue(s.isCheckDue(now: now.addingTimeInterval(6 * 3600 + 5)))
+        prefs.checkEveryMinutes = 15
+        XCTAssertTrue(s.isCheckDue(now: now.addingTimeInterval(16 * 60)), "a new choice counts at once")
+        prefs.checkEveryMinutes = 0
+        XCTAssertFalse(s.isCheckDue(now: now.addingTimeInterval(100 * 3600)))
+    }
+
+    func testACheckByHandSaysHowItWent() async throws {
+        let empty = AppModels.blank()
+        empty.library.load()
+        await empty.scheduler.checkNow()
+        XCTAssertEqual(empty.toasts.items.last?.message, "Add something to your library first")
+        let r = try await AddModelTests().rig()
+        await r.add.open("fake/cool"); r.add.installNow = false; await r.add.add()
+        let toasts = Toasts(), d = defaults()
+        let s = UpdateScheduler(library: r.library, install: r.install, prefs: ViewPrefs(defaults: d), log: ActivityLog(), toasts: toasts, defaults: d)
+        s.selfUpdate.latestTag = { nil }
+        XCTAssertEqual(s.lastCheckText, "Not checked yet")
+        await s.checkNow()
+        XCTAssertEqual(toasts.items.last?.message, "Everything is up to date"); XCTAssertNotNil(s.lastCheck); XCTAssertNotNil(d.object(forKey: "LastCheck"))
+        await s.updateAll()
+        XCTAssertEqual(toasts.items.last?.message, "No updates to install")
+    }
+
+    func testNamesAreShortened() {
+        XCTAssertEqual(UpdateScheduler.names(["A", "B"]), "A, B"); XCTAssertEqual(UpdateScheduler.names(["A", "B", "C", "D", "E", "F"]), "A, B, C, D and 2 more")
+    }
 }

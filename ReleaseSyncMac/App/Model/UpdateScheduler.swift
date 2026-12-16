@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Observation
 import ReleaseSyncKit
 
@@ -145,6 +145,8 @@ final class UpdateScheduler {
         guard !fresh.isEmpty else { return }
         for (app, f) in still where fresh.contains(app.key) { told[app.key] = f.latestTag }
         defaults.set(told, forKey: "UpdatesTold")
+        // somebody who pressed the button and is looking at the window has just read the answer there
+        guard !(manual && NSApp.isActive) else { return }
         let names = still.filter { fresh.contains($0.app.key) }.map(\.app.title)
         await notify(Notice(kind: .updates, title: names.count == 1 ? "Update available" : "\(names.count) updates available", body: Self.names(names)))
     }

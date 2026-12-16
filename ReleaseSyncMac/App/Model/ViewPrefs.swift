@@ -188,7 +188,7 @@ final class ViewPrefs {
 
     /// Puts every preference back to how a new install has it. (The library, the token and the sync setup are not touched.)
     func resetPreferences() {
-        let keep = ["SyncMode", "SyncFolder", "SyncGistId", "DeviceName", "DeviceId", "BackupFolder", "LanPairs", "FindMyDevices", "UpdatesTold", "GitHubLogin", "SelfUpdateTold"]
+        let keep = ["SyncMode", "SyncFolder", "SyncGistId", "DeviceName", "DeviceId", "BackupFolder", "LanPairs", "FindMyDevices", "UpdatesTold", "GitHubLogin", "SelfUpdateTold", "LastCheck", "LastBackup"]
         for key in defaults.dictionaryRepresentation().keys where !keep.contains(key) && !key.hasPrefix("Apple") && !key.hasPrefix("NS") { defaults.removeObject(forKey: key) }
         let fresh = ViewPrefs(defaults: defaults)
         loading = true

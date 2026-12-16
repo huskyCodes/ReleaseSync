@@ -20,7 +20,11 @@ final class MainWindow: NSWindow {
         collectionBehavior.insert(.fullScreenPrimary)
         let host = NSHostingView(rootView: ScaledRoot().models(models).environment(notifier))
         host.sizingOptions = []          // the window decides its size, not what happens to be on the page
-        contentView = host
+        // inside a plain view: as the window's own content view it would go on to reset the smallest size
+        let holder = NSView(frame: NSRect(x: 0, y: 0, width: 1280, height: 820))
+        host.frame = holder.bounds; host.autoresizingMask = [.width, .height]
+        holder.addSubview(host)
+        contentView = holder
         if let room = NSScreen.main?.visibleFrame.size { setContentSize(NSSize(width: min(1280, room.width), height: min(820, room.height))) }
         center()
     }
