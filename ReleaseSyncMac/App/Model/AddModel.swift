@@ -156,13 +156,13 @@ final class AddModel {
     func importList(_ text: String, group: String, installAfter: Bool) async {
         guard !isImporting else { return }
         guard !library.isDemo else { importStatus = "This is a demo, so nothing is imported."; return }
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { importStatus = "Paste some GitHub links or choose a file first."; return }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { importStatus = "Paste some project links or choose a file first."; return }
         let parsed = Importer.parse(text)
         let known = Set(library.apps.map(\.key))
-        let fresh = parsed.entries.filter { !known.contains(SyncApp.makeKey(source: "github", owner: $0.owner, repo: $0.repo)) }
+        let fresh = parsed.entries.filter { !known.contains($0.key) }
         let already = parsed.entries.count - fresh.count
         if fresh.isEmpty {
-            importStatus = parsed.entries.isEmpty ? "No GitHub links were found in that." : "All \(already) projects are already in your library."
+            importStatus = parsed.entries.isEmpty ? "No project links were found in that." : "All \(already) projects are already in your library."
             return
         }
         isImporting = true
@@ -173,9 +173,9 @@ final class AddModel {
             let problem = await library.edit { doc, now in
                 var changed = false
                 for e in fresh {
-                    if LibraryEdits.addApp(source: "github", owner: e.owner, repo: e.repo, in: &doc, now: now) {
+                    if LibraryEdits.addApp(source: e.source, owner: e.owner, repo: e.repo, includePrereleases: newAppsIncludePrereleases(), in: &doc, now: now) {
                         changed = true
-                        let key = SyncApp.makeKey(source: "github", owner: e.owner, repo: e.repo)
+                        let key = e.key
                         if let name = e.name, !name.isEmpty, name.caseInsensitiveCompare(e.repo) != .orderedSame { _ = LibraryEdits.setDisplayName(key, name, in: &doc, now: now) }
                         if e.prereleases { _ = LibraryEdits.setIncludePrereleases(key, true, in: &doc, now: now) }
                         let g = !chosenGroup.isEmpty ? chosenGroup : (e.group ?? "")
@@ -187,13 +187,13 @@ final class AddModel {
             if let problem { importStatus = problem; toasts.show(problem, .error); return }
             var parts = ["Imported \(fresh.count) project\(fresh.count == 1 ? "" : "s")"]
             if already > 0 { parts.append("\(already) already in your library") }
-            if parsed.skipped > 0 { parts.append("\(parsed.skipped) skipped (not on GitHub)") }
+            if parsed.skipped > 0 { parts.append("\(parsed.skipped) skipped (no project link)") }
             importStatus = parts.joined(separator: "  ·  ")
             log.add(importStatus, .success); toasts.show("Imported \(fresh.count) project\(fresh.count == 1 ? "" : "s")", .success)
             await library.checkForUpdates(manual: false)
             if installAfter {
                 for e in fresh {
-                    let key = SyncApp.makeKey(source: "github", owner: e.owner, repo: e.repo)
+                    let key = e.key
                     if let app = library.apps.first(where: { $0.key == key }), let info = library.releases[key] { await self.install.install(app, info: info) }
                 }
             }
