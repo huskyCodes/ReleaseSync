@@ -57,15 +57,8 @@ final class RelinkModel: Identifiable {
         await library.meter.update(from: library.sourceClient)
     }
 
-    /// A site that isn't one of the well-known three is tried as a Forgejo site first, then as a GitLab one.
     private func lookUp(_ ref: RepoRef) async throws -> RepoInfo {
-        let client = library.sourceClient
-        guard ref.source.hasPrefix("unknown:") else { return try await client.repo(source: ref.source, owner: ref.owner, repo: ref.repo) }
-        let host = String(ref.source.dropFirst("unknown:".count))
-        guard SourceClient.isUsableHost(host) else { throw SourceError("\(host) isn't an address ReleaseSync can read.") }
-        if let info = try? await client.repo(source: "forgejo:" + host, owner: ref.owner, repo: ref.repo) { return info }
-        let path = (ref.fullPath ?? "\(ref.owner)/\(ref.repo)").split(separator: "/").map(String.init)
-        do { return try await client.repo(source: "gitlab:" + host, owner: path.dropLast().joined(separator: "/"), repo: path.last ?? ref.repo) }
-        catch { throw SourceError("Couldn't find that project on \(host). ReleaseSync can read GitHub, GitLab, Codeberg and sites that run Forgejo or GitLab.") }
+        let client = library.sourceClient, found = try await client.resolve(ref)          // a site that isn't one of the well-known three has to be identified first
+        return try await client.recentRepo(source: found.source, owner: found.owner, repo: found.repo)
     }
 }

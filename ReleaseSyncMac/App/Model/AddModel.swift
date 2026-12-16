@@ -2,90 +2,253 @@ import Foundation
 import Observation
 import ReleaseSyncKit
 
-/// Finding a project and adding it to the library (the Windows add dialog): look it up, show what it offers for the Mac, add it, and install it if asked.
+/// Finding a project and adding it to the library (the Windows add dialog): look it up, show what it offers for the Mac, add it, and install it
+/// if asked. When the app is already on this Mac, that copy is kept up to date instead of installing a second one.
 @MainActor
 @Observable
 final class AddModel {
     struct Preview: Equatable {
         var info: RepoInfo
-        var latest: ReleaseInfo?
+        /// What has been published, newest first, without drafts.
+        var releases: [ReleaseInfo] = []
+        var includePrereleases = false
+        /// The version the person picked (nil: the latest).
+        var tag: String?
+        /// The file the person picked (nil: the best one for this Mac).
+        var asset: AssetInfo?
+        var inLibrary = false
+
+        var latest: ReleaseInfo? { ReleaseStore.select(releases, includePrereleases: includePrereleases) }
+        var release: ReleaseInfo? { tag.flatMap { t in releases.first { $0.tag == t } } ?? latest }
         /// Downloads that could install on this Mac, best first.
-        var choices: [AssetInfo]
-        var chosen: AssetInfo?
-        var inLibrary: Bool
+        var choices: [AssetInfo] { MacAssets.choices(release?.assets) }
+        var automatic: AssetInfo? { MacAssets.pick(release?.assets) }
+        var chosen: AssetInfo? { asset ?? automatic }
+        var key: String { SyncApp.makeKey(source: info.source, owner: info.ownerLogin, repo: info.name) }
     }
 
     enum Stage: Equatable {
         case closed
         case loading(String)
         case preview(Preview)
-        case results(query: String, [RepoInfo])
         case failed(String)
     }
 
     private(set) var stage = Stage.closed
+    /// GitHub's allowance is used up, so trying again doesn't help until it resets or a token is added.
+    private(set) var limitReached = false
+    /// The project's address is known and nothing says it doesn't exist, so it can be added without its details.
+    private(set) var canAddAnyway = false
+    /// A few facts that help decide whether to trust the project.
+    private(set) var hints: [ProjectHint] = []
+
+    // what the person chose in the window
     var installNow = true
-    /// From Settings: whether "install it now" starts ticked, and whether new apps follow pre-releases.
+    var group = ""
+    var folder: URL?
+    var followSource = false
+    /// "I already have this": keep track of the copy on this Mac instead of installing one.
+    var haveIt = false
+    /// The copy on this Mac: found by name or update address, pointed at by the person, or the one Scan Mac was looking at.
+    private(set) var copy: ScannedApp?
+    /// The copy was found by ReleaseSync, so the person may say it isn't the one.
+    private(set) var copyWasFound = false
+    /// The version typed by someone whose copy ReleaseSync doesn't know the place of.
+    var haveVersion = ""
+
+    /// From Settings: whether "install it now" starts ticked, whether new apps follow pre-releases, and whether facts about trust are shown.
     var installAfterAdding: () -> Bool = { true }
     var newAppsIncludePrereleases: () -> Bool = { false }
+    var showsHints: () -> Bool = { true }
+    /// The apps on this Mac (the real app looks in the Applications folders; tests and the demo have none).
+    var findApps: () async -> [ScannedApp] = { [] }
+    /// Set where the models are put together: going to a page, searching on the Discover page, showing a developer, showing an app's details,
+    /// what to do when this window opens, and when a project has been picked for an app from Scan Mac.
+    var showPage: (Page) -> Void = { _ in }
+    var searchDiscover: (String, ScannedApp?) -> Void = { _, _ in }
+    var showOwner: (_ source: String, _ login: String) -> Void = { _, _ in }
+    var showApp: (SyncApp) -> Void = { _ in }
+    var opened: () -> Void = {}
+    var picked: () -> Void = {}
+
     private let library: LibraryModel
     private let install: InstallModel
     private let toasts: Toasts
     private let log: ActivityLog
+    private struct Request { var ref: RepoRef; var known: RepoInfo?; var existing: ScannedApp? }
+    private var request: Request?
+    private var lookup = 0
 
     init(library: LibraryModel, install: InstallModel, toasts: Toasts, log: ActivityLog) {
         self.library = library; self.install = install; self.toasts = toasts; self.log = log
     }
 
+    #if DEBUG
+    /// Opens the window on made-up data (the demo and the screenshots).
+    func show(demo preview: Preview, hints: [ProjectHint] = [], copy: ScannedApp? = nil, installNow: Bool = true) {
+        self.hints = hints; self.copy = copy; copyWasFound = copy != nil; haveIt = copy != nil; self.installNow = installNow; stage = .preview(preview)
+    }
+    func show(failure: String, limit: Bool) { limitReached = limit; canAddAnyway = true; stage = .failed(failure) }
+    #endif
+
     var isOpen: Bool { stage != .closed }
-    func close() { stage = .closed }
+    func close() { lookup += 1; stage = .closed }
 
     // MARK: looking up
 
-    /// Whatever the person typed: a link or owner/repo gives a preview; anything else is a search.
-    func open(_ input: String) async {
+    /// Whatever the person typed: a link or owner/repo opens the Add window; a link to a developer shows their projects; anything else is a search.
+    func open(_ input: String) async { await open(input, existing: nil) }
+
+    /// The same, for an app that is already on this Mac (from Scan Mac): the project that is picked in the end gets linked to that copy.
+    func open(_ input: String, existing: ScannedApp?) async {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         guard !library.isDemo else { toasts.show("This is a demo, so nothing is looked up.", .info); return }
-        if let ref = RepoRef.parse(text) { await preview(source: ref.source, owner: ref.owner, repo: ref.repo) }
-        else { await search(text) }
+        if let ref = RepoRef.parse(text) { await look(Request(ref: ref, existing: existing)) }
+        else if existing == nil, text.range(of: #"^(https?://)?(www\.)?github\.com/[^/?#\s]+/?$"#, options: [.regularExpression, .caseInsensitive]) != nil, let login = StarsStore.cleanUser(text) { showOwner("github", login) }
+        else { close(); searchDiscover(text, existing) }
     }
 
-    func open(repo: RepoInfo) async {
+    func open(repo: RepoInfo) async { await open(repo: repo, existing: nil) }
+
+    func open(repo: RepoInfo, existing: ScannedApp?) async {
         guard !library.isDemo else { toasts.show("This is a demo, so nothing is looked up.", .info); return }
-        await preview(source: repo.source, owner: repo.ownerLogin, repo: repo.name, known: repo)
+        await look(Request(ref: RepoRef(source: repo.source, owner: repo.ownerLogin, repo: repo.name), known: repo, existing: existing))
     }
 
-    private func search(_ query: String) async {
-        stage = .loading("Searching GitHub for “\(query)”…")
-        await library.prepareClient()
-        do {
-            let found = try await library.sourceClient.search(query + " archived:false", sort: "stars", perPage: 20)
-            await library.meter.update(from: library.sourceClient)
-            stage = .results(query: query, found)
-        } catch { stage = .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription) }
-    }
+    func retry() async { if let request { await look(request) } }
 
-    private func preview(source: String, owner: String, repo: String, known: RepoInfo? = nil) async {
-        stage = .loading("Looking up \(owner)/\(repo)…")
+    private func look(_ wanted: Request) async {
+        lookup += 1
+        let mine = lookup
+        request = wanted
+        hints = []; copy = wanted.existing; copyWasFound = false; haveIt = wanted.existing != nil; haveVersion = ""; group = ""; folder = nil; followSource = false; limitReached = false; canAddAnyway = false
+        stage = .loading("Looking up \(wanted.ref.owner)/\(wanted.ref.repo) and its latest release…")
+        opened()
+        if library.doc == nil { library.load() }
+        if showInLibrary(wanted.ref) { await lookForCopy(mine); return }
         await library.prepareClient()
         let client = library.sourceClient
         do {
+            let ref = try await client.resolve(wanted.ref)
+            guard mine == lookup else { return }
+            request?.ref = ref
+            if showInLibrary(ref) { await lookForCopy(mine); return }
             let info: RepoInfo
-            if let known, known.description != nil || !known.topics.isEmpty { info = known } else { info = try await client.repo(source: source, owner: owner, repo: repo) }
-            let releases = (try? await client.releases(source: source, owner: owner, repo: repo, etag: nil))?.releases.filter { !$0.draft } ?? []
+            // a project from a search or a list comes with everything its page says; one from Try later only with a summary
+            if let known = wanted.known, known.createdAt != nil { info = known } else { info = try await client.recentRepo(source: ref.source, owner: ref.owner, repo: ref.repo) }
+            var releases: [ReleaseInfo] = []
+            do { releases = try await client.recentReleases(source: info.source, owner: info.ownerLogin, repo: info.name).releases.filter { !$0.draft && !$0.tag.isEmpty } }
+            catch let e as SourceError where !e.rateLimited && e.status != 0 {}          // some sites answer "not found" for a project that has never published anything
+            let apps = await findApps()
             await library.meter.update(from: client)
-            let latest = releases.first { !$0.prerelease } ?? releases.first
-            let key = SyncApp.makeKey(source: info.source, owner: info.ownerLogin, repo: info.name)
-            stage = .preview(Preview(info: info, latest: latest, choices: MacAssets.choices(latest?.assets), chosen: MacAssets.pick(latest?.assets), inLibrary: library.apps.contains { $0.key == key }))
-            installNow = installAfterAdding() && MacAssets.pick(latest?.assets) != nil
-        } catch { stage = .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription) }
+            guard mine == lookup else { return }
+            if showInLibrary(RepoRef(source: info.source, owner: info.ownerLogin, repo: info.name)) { await lookForCopy(mine); return }          // it was renamed, and is here under its new name
+            var p = Preview(info: info, releases: releases, includePrereleases: newAppsIncludePrereleases())
+            if p.latest == nil && !releases.isEmpty { p.includePrereleases = true }          // nothing but pre-releases so far: without them there would be nothing to follow
+            installNow = installAfterAdding() && p.chosen != nil
+            if copy == nil { adoptFound(ExistingCopy.find(info, downloads: p.latest?.assets ?? [], among: untracked(apps, except: p.key))) }
+            if showsHints() { hints = ProjectHint.about(info, latest: p.latest, owner: nil) }
+            stage = .preview(p)
+            await lookAtOwner(info, p.latest, mine)
+        } catch {
+            guard mine == lookup else { return }
+            await library.meter.update(from: client)
+            let problem = error as? SourceError
+            limitReached = problem?.rateLimited == true
+            canAddAnyway = problem?.status != 404 && request?.ref.source.hasPrefix("unknown:") == false
+            stage = .failed(error.localizedDescription)
+        }
     }
 
-    func choose(_ asset: AssetInfo) {
+    /// One more request, for how old the publisher's account is; left out when few are left.
+    private func lookAtOwner(_ info: RepoInfo, _ latest: ReleaseInfo?, _ mine: Int) async {
+        let left = library.meter.status.remaining
+        guard showsHints(), info.source == "github", left < 0 || left > 15, let owner = try? await library.sourceClient.user(info.ownerLogin), mine == lookup else { return }
+        hints = ProjectHint.about(info, latest: latest, owner: owner)
+        await library.meter.update(from: library.sourceClient)
+    }
+
+    /// An app that is already in the library is shown from what is known, without asking anyone.
+    private func showInLibrary(_ ref: RepoRef) -> Bool {
+        let key = SyncApp.makeKey(source: ref.source, owner: ref.owner, repo: ref.repo)
+        guard let app = library.apps.first(where: { $0.key == key }) else { return false }
+        let known = library.releases[key]
+        var info = RepoInfo()
+        info.source = app.source; info.ownerLogin = app.owner; info.name = app.repo; info.fullName = app.fullName
+        info.description = known?.meta?.description; info.language = known?.meta?.language; info.stars = known?.meta?.stars ?? 0; info.topics = known?.meta?.topics ?? []; info.avatarUrl = known?.meta?.avatarUrl
+        let releases = (known?.releases ?? []).map { s -> ReleaseInfo in
+            var r = ReleaseInfo(); r.tag = s.tag; r.name = s.name; r.body = s.notes; r.publishedAt = s.published; r.prerelease = s.prerelease; r.htmlUrl = s.url; r.assets = s.assets
+            return r
+        }
+        installNow = false
+        stage = .preview(Preview(info: info, releases: releases, includePrereleases: app.includePrereleases, inLibrary: true))
+        return true
+    }
+
+    // MARK: the copy already on this Mac
+
+    private func untracked(_ apps: [ScannedApp], except key: String) -> [ScannedApp] {
+        let taken = Set(install.records.filter { $0.key != key }.map(\.value.bundlePath))
+        return apps.filter { !taken.contains($0.path) }
+    }
+
+    private func adoptFound(_ app: ScannedApp?) { copy = app; copyWasFound = app != nil; haveIt = app != nil }
+
+    /// For an app that is in the library but not known to be installed: is it on this Mac already?
+    private func lookForCopy(_ mine: Int) async {
+        guard copy == nil, case .preview(let p) = stage, install.records[p.key] == nil else { return }
+        let apps = await findApps()
+        guard mine == lookup, copy == nil, case .preview(let now) = stage, now.key == p.key else { return }
+        adoptFound(ExistingCopy.find(p.info, downloads: p.latest?.assets ?? [], among: untracked(apps, except: p.key)))
+    }
+
+    /// "That isn't it": the found app has nothing to do with this project.
+    func dismissCopy() { adoptFound(nil); haveVersion = "" }
+
+    /// The person points at the app themselves.
+    func useCopy(at url: URL) async {
+        let app = await Task.detached { ScanModel.read(url) }.value
+        guard let app else { toasts.show("That isn't an app ReleaseSync can keep up to date. Choose a .app that didn't come with macOS.", .warn); return }
+        copy = app; copyWasFound = false; haveIt = true
+    }
+
+    /// Links the copy on this Mac to an app that is already in the library.
+    func keepCopyForLibraryApp() async {
+        guard case .preview(let p) = stage, p.inLibrary, let copy, let app = library.apps.first(where: { $0.key == p.key }) else { return }
+        close()
+        if library.releases[p.key] == nil { await library.checkApp(p.key) }
+        await install.adopt(copy, as: app, info: library.releases[p.key])
+        picked()
+    }
+
+    /// Opens the details of an app that is already in the library.
+    func openInLibrary() {
+        guard case .preview(let p) = stage, let app = library.apps.first(where: { $0.key == p.key }) else { return }
+        close(); showPage(.library); showApp(app)
+    }
+
+    // MARK: choosing
+
+    private func change(_ edit: (inout Preview) -> Void) {
         guard case .preview(var p) = stage else { return }
-        p.chosen = asset
+        edit(&p)
         stage = .preview(p)
+    }
+
+    func choose(_ asset: AssetInfo?) { change { $0.asset = asset } }
+    func chooseVersion(_ tag: String) { change { $0.tag = $0.latest?.tag == tag ? nil : tag; $0.asset = nil } }
+    func setIncludePrereleases(_ on: Bool) { change { $0.includePrereleases = on; $0.tag = nil; $0.asset = nil } }
+
+    /// Whether pressing Add can install something right away.
+    func canInstall(_ p: Preview) -> Bool { p.chosen != nil && !haveIt && !followSource && !p.inLibrary }
+
+    /// Puts the chosen file in the Downloads folder without adding anything.
+    func downloadOnly() async {
+        guard case .preview(let p) = stage, let release = p.release, let asset = p.chosen else { return }
+        var app = SyncApp()
+        app.key = p.key; app.source = p.info.source; app.owner = p.info.ownerLogin; app.repo = p.info.name
+        await install.downloadOnly(app, tag: release.tag, asset: asset)
     }
 
     // MARK: adding
@@ -104,39 +267,72 @@ final class AddModel {
 
     func add() async {
         guard case .preview(let p) = stage, !p.inLibrary else { return }
-        let install = installNow && p.chosen != nil
-        await withPermission { [self] in
-            let info = p.info
-            let auto = MacAssets.pick(p.latest?.assets)
-            let pattern = p.chosen.flatMap { $0 != auto ? Self.assetPattern(for: $0.name) : nil }
-            let problem = await library.edit { LibraryEdits.addApp(source: info.source, owner: info.ownerLogin, repo: info.name, assetPattern: pattern, includePrereleases: newAppsIncludePrereleases(), in: &$0, now: $1) }
-            if let problem { toasts.show(problem, .error); return }
-            stage = .closed
-            log.add("Added \(info.fullName)", .success)
-            let key = SyncApp.makeKey(source: info.source, owner: info.ownerLogin, repo: info.name)
-            await library.checkApp(key)
-            guard let app = library.apps.first(where: { $0.key == key }) else { return }
-            if install, let release = library.releases[key] {
-                toasts.show("Added \(app.title). Installing…", .info)
-                await self.install.install(app, info: release)
-            } else { toasts.show("Added \(app.title) to your library", .success) }
+        let info = p.info, key = p.key
+        let installing = installNow && canInstall(p), source = followSource, group = self.group, folder = self.folder, keep = haveIt, copy = self.copy, version = haveVersion.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pattern = p.asset.flatMap { $0 != p.automatic ? Self.assetPattern(for: $0.name) : nil }
+        let problem = await library.edit { doc, now in
+            guard LibraryEdits.addApp(source: info.source, owner: info.ownerLogin, repo: info.name, assetPattern: pattern, includePrereleases: p.includePrereleases, in: &doc, now: now) else { return false }
+            if !group.isEmpty { _ = LibraryEdits.setGroup(key, group, in: &doc, now: now) }
+            if source { _ = LibraryEdits.setTrackSource(key, true, in: &doc, now: now) }
+            return true
         }
+        if let problem { toasts.show(problem, .error); return }
+        close()
+        log.add("Added \(info.fullName)", .success)
+        if !keep, let folder { install.setCustomFolder(folder, for: key) }
+        await library.sourceClient.reuseOnce(info)          // its details are already here
+        await library.checkApp(key)
+        guard let app = library.apps.first(where: { $0.key == key }) else { return }
+        let release = library.releases[key]
+        if keep, let copy { await install.adopt(copy, as: app, info: release) }
+        else if keep {
+            let have = version.isEmpty ? release?.latestTag ?? "" : version
+            if !have.isEmpty { await install.markInstalled(app, version: have) }
+            toasts.show("Added \(app.title), tracking your existing install", .success)
+        } else if installing, let release, let tag = p.release?.tag {
+            toasts.show("Added \(app.title). Installing \(tag)…", .info)
+            picked()
+            if p.tag == nil && p.asset == nil { await install.install(app, info: release) } else { await install.install(app, info: release, tag: tag, asset: p.asset) }
+            return
+        } else { toasts.show("Added \(app.title) to your library", .success) }
+        picked()
+    }
+
+    /// Adds a project whose details can't be read right now (no allowance left, no connection). They fill in at the next check.
+    func addAnyway() async {
+        guard case .failed = stage, canAddAnyway, let request else { return }
+        let ref = request.ref, key = SyncApp.makeKey(source: ref.source, owner: ref.owner, repo: ref.repo), pre = newAppsIncludePrereleases()
+        if let problem = await library.edit({ LibraryEdits.addApp(source: ref.source, owner: ref.owner, repo: ref.repo, includePrereleases: pre, in: &$0, now: $1) }) { toasts.show(problem, .error); return }
+        close()
+        log.add("Added \(ref.owner)/\(ref.repo)", .success)
+        toasts.show("Added \(ref.repo). Its details fill in at the next check.", .success)
+        if let existing = request.existing, let app = library.apps.first(where: { $0.key == key }) { await install.adopt(existing, as: app, info: nil) }
+        picked()
     }
 
     func saveForLater(_ info: RepoInfo) async {
         guard !library.isDemo else { toasts.show("This is a demo, so nothing is saved.", .info); return }
         await withPermission { [self] in
             let problem = await library.edit { LibraryEdits.saveForLater(info, in: &$0, now: $1) }
-            if let problem { toasts.show(problem, .error) } else { log.add("Saved \(info.fullName) to Try later", .info); toasts.show("Saved \(info.name) for later", .success) }
+            if let problem { toasts.show(problem, .error) } else { log.add("Saved \(info.fullName) to Try later", .info); toasts.show("Saved \(info.name) to Try later", .success) }
         }
+    }
+
+    /// Saves a project for later, or takes it off the list again.
+    func toggleTryLater(_ info: RepoInfo) async {
+        let key = SyncApp.makeKey(source: info.source, owner: info.ownerLogin, repo: info.name)
+        if let item = library.tryLater.first(where: { $0.key == key }) { await removeFromTryLater(item) } else { await saveForLater(info) }
+    }
+
+    func setNote(_ text: String, for item: TryLaterItem) async {
+        guard !library.isDemo, text.trimmingCharacters(in: .whitespacesAndNewlines) != (item.note ?? "") else { return }
+        let key = item.key
+        if let problem = await library.edit({ LibraryEdits.setTryLaterNote(key, text, in: &$0, now: $1) }) { toasts.show(problem, .error) }
     }
 
     /// Opens a Try later item's page to add it to the library.
     func open(_ item: TryLaterItem) async {
-        var info = RepoInfo()
-        info.source = item.source; info.ownerLogin = item.owner; info.name = item.repo; info.fullName = item.fullName
-        info.description = item.description; info.language = item.language; info.stars = item.stars; info.avatarUrl = item.avatarUrl; info.topics = item.topics ?? []
-        await open(repo: info)
+        await open(repo: item.info)
     }
 
     func removeFromTryLater(_ item: TryLaterItem) async {
@@ -207,6 +403,4 @@ final class AddModel {
         if library.doc == nil { library.load() }
         await work()
     }
-
-    private func say(_ text: String) { stage = .closed; importStatus = text; toasts.show(text, .warn) }
 }

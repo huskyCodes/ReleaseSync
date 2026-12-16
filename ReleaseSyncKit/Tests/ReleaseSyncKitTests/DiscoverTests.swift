@@ -96,8 +96,11 @@ final class DiscoverServiceTests: XCTestCase {
         let picks = asked.paths.compactMap { URLComponents(string: $0)?.queryItems?.first { $0.name == "q" }?.value }.flatMap { $0.split(separator: " ").map(String.init) }
         XCTAssertEqual(picks.count, Set(picks).count, "each project once")
         XCTAssertTrue(picks.allSatisfy { $0.hasPrefix("repo:") })
-        let expected = Set(DiscoverCatalog.categories.flatMap { $0.seeds.prefix(5) }.map { "repo:" + $0 })
-        XCTAssertEqual(Set(picks), expected)
+        let expected = DiscoverCatalog.categories.flatMap { $0.seeds.prefix(5) }
+        XCTAssertEqual(Set(picks), Set(expected.filter { DiscoverCatalog.selfHosted($0) == nil }.map { "repo:" + $0 }))
+        for s in Set(expected).compactMap(DiscoverCatalog.selfHosted) {          // GitHub can't find these, so their own site is asked
+            XCTAssertTrue(asked.paths.contains { $0.contains("/api/v1/repos/\(s.owner)/\(s.repo)") }, s.url)
+        }
     }
 
     func testNoiseIsLeftOutAndDuplicatesCollapse() async throws {

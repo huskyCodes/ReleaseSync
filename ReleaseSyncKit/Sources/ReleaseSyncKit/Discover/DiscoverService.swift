@@ -1,11 +1,15 @@
 import Foundation
 
 public enum DiscoverMode: String, CaseIterable, Sendable, Identifiable {
-    case trending = "Trending", popular = "Popular", new = "New", updated = "Updated", featured = "Featured"
+    case trending = "Trending", popular = "Popular", new = "New", updated = "Updated", featured = "Featured", starred = "Starred"
     public var id: String { rawValue }
+
+    /// What its tab is called.
+    public var title: String { self == .starred ? "Your stars" : rawValue }
 
     public var blurb: String {
         switch self {
+        case .starred: return "Everything you've starred on GitHub, newest first. Add the ones you want kept up to date."
         case .popular: return "The most-starred projects of all time."
         case .new: return "Projects created in the last two months, by stars."
         case .updated: return "Well-liked projects that were updated in the past week."
@@ -26,6 +30,8 @@ public struct DiscoverItem: Equatable, Sendable, Identifiable {
     public var gainShort = ""
     /// Whether the project's recent releases have something for the Mac. Nil until it has been looked up.
     public var hasMacBuild: Bool?
+    /// When the person starred it (the Your stars tab).
+    public var starredAt: Timestamp?
     public var id: String { repo.source + "|" + repo.fullName }
     public init(_ repo: RepoInfo) { self.repo = repo }
 }
@@ -145,12 +151,15 @@ public actor DiscoverService {
         let key = Self.key(mode, category.key)
         let now = clock()
         var jobs: [(query: String, perPage: Int)] = []
+        var elsewhere: [RepoRef] = []          // favourites on a self-hosted site, which GitHub's search can't find
         if mode == .featured {
             var seeds = category.seeds
             if category.key == "all" {          // a few from every category, each project once
                 var seen = Set<String>(); seeds = []
                 for c in DiscoverCatalog.categories { for s in c.seeds.prefix(5) where seen.insert(s).inserted { seeds.append(s) } }
             }
+            elsewhere = seeds.compactMap(DiscoverCatalog.selfHosted)
+            seeds.removeAll { DiscoverCatalog.selfHosted($0) != nil }
             for chunk in stride(from: 0, to: seeds.count, by: 6).map({ Array(seeds[$0..<min($0 + 6, seeds.count)]) }) {
                 jobs.append((chunk.map { "repo:" + $0 }.joined(separator: " "), 30))
             }
@@ -165,6 +174,7 @@ public actor DiscoverService {
         var firstError: Error?, ok = 0
         await withTaskGroup(of: Result<[RepoInfo], Error>.self) { group in
             for j in jobs { group.addTask { [client] in do { return .success(try await client.search(j.query, sort: "stars", perPage: j.perPage)) } catch { return .failure(error) } } }
+            for e in elsewhere { group.addTask { [client] in .success([try? await client.repo(source: e.source, owner: e.owner, repo: e.repo)].compactMap { $0 }) } }      // one site being down doesn't spoil the list
             for await r in group {
                 switch r {
                 case .success(let list): ok += 1; for repo in list where !Self.isNoise(repo) && found[repo.fullName.lowercased()] == nil { found[repo.fullName.lowercased()] = repo; order.append(repo.fullName.lowercased()) }

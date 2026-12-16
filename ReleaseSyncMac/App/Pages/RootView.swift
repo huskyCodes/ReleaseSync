@@ -6,7 +6,6 @@ struct RootView: View {
     @Environment(LibraryModel.self) private var model
     @Environment(ViewPrefs.self) private var prefs
     @Environment(Navigator.self) private var nav
-    @Environment(AddModel.self) private var add
     /// In a small window the sidebar shows icons only, until the person opens it there.
     @State private var openedWhileSmall = false
 
@@ -51,8 +50,8 @@ struct RootView: View {
         .tint(Theme.accent)
         .task { model.load() }
         .installQuestions()
+        .projectSheets()
         .appPrompts()
-        .sheet(isPresented: Binding(get: { add.isOpen }, set: { if !$0 { add.close() } })) { AddSheet() }
         .onChange(of: model.doc?.apps.map(\.key)) { _, keys in if let d = nav.drawerApp, keys?.contains(d.key) != true { nav.closeDrawer() } }
     }
 

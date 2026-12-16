@@ -7,6 +7,7 @@ struct LibraryPage: View {
     @Environment(Navigator.self) private var nav
     @Environment(AppActions.self) private var actions
     @Environment(InstallModel.self) private var install
+    @Environment(DiscoverModel.self) private var discover
     @State private var groupFilter: String?
     /// The id of the device whose apps are shown (nil: the whole library).
     @State private var deviceFilter: String?
@@ -16,6 +17,16 @@ struct LibraryPage: View {
     /// Devices that report what they have installed. A device that has since left the file can no longer be chosen.
     private var reporting: [SyncDevice] { DeviceInventory.reporting(model.devices, peers: model.peers) }
     private var chosenDevice: String? { reporting.contains { $0.id == deviceFilter } ? deviceFilter : nil }
+
+    // what an empty library offers
+    @ViewBuilder private var findApps: some View {
+        Button { nav.show(.discover) } label: { Label("Browse apps", systemImage: "globe").fixedSize() }.buttonStyle(PrimaryButtonStyle(height: 40))
+        Button { nav.show(.scan) } label: { Label("Scan this Mac", systemImage: "magnifyingglass").fixedSize() }.buttonStyle(OutlineButtonStyle(height: 40))
+    }
+    @ViewBuilder private var bringIn: some View {
+        Button { nav.show(.importExport) } label: { Label("Import a list", systemImage: "square.and.arrow.down").fixedSize() }.buttonStyle(OutlineButtonStyle(height: 40))
+        Button { discover.openStars() } label: { Label("My GitHub stars", systemImage: "star").fixedSize() }.buttonStyle(OutlineButtonStyle(height: 40)).help("Bring in the projects you've starred on GitHub")
+    }
 
     private func layout(_ status: LibraryLayout.Status, _ group: String?) -> LibraryLayout.Result {
         let there = chosenDevice.map { DeviceInventory.keys(on: reporting, peers: model.peers, only: $0) }
@@ -41,12 +52,11 @@ struct LibraryPage: View {
                 PageHeader(title: "Library", subtitle: subtitle(r)).padding(.horizontal, Theme.pagePadding).padding(.top, 14)
                 EmptyMessage(symbol: "books.vertical", title: "Your library is empty",
                              message: "Paste a GitHub link into the bar above to track and install an app, search GitHub for something new, scan this Mac for apps you already have, or restore a ReleaseSync backup.", brand: true) {
-                    HStack(spacing: 10) {
-                        Button { nav.show(.discover) } label: { Label("Browse apps", systemImage: "globe") }.buttonStyle(PrimaryButtonStyle(height: 40))
-                        Button { nav.show(.scan) } label: { Label("Scan this Mac", systemImage: "magnifyingglass") }.buttonStyle(OutlineButtonStyle(height: 40))
-                        Button { nav.show(.importExport) } label: { Label("Import a list", systemImage: "square.and.arrow.down") }.buttonStyle(OutlineButtonStyle(height: 40))
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) { findApps; bringIn }
+                        VStack(spacing: 10) { HStack(spacing: 10) { findApps }; HStack(spacing: 10) { bringIn } }
                     }
-                    .fixedSize()
+                    .frame(maxWidth: 720)
                 }
                 .padding(.bottom, 60)
             } else {

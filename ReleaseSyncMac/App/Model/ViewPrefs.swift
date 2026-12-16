@@ -57,6 +57,8 @@ final class ViewPrefs {
     /// Tell the person once about each new version.
     var notifyOfUpdates = true { didSet { save("NotifyOfUpdates", notifyOfUpdates) } }
     var discoverIntroSeen = false { didSet { save("DiscoverIntroSeen", discoverIntroSeen) } }
+    /// Whose stars the Your stars tab shows.
+    var starsUser = "" { didSet { save("StarsUser", starsUser) } }
 
     // Scan
     /// Folders to look for apps in, besides the usual ones.
@@ -152,6 +154,7 @@ final class ViewPrefs {
         discoverMacOnly = defaults.object(forKey: "DiscoverMacOnly") as? Bool ?? true
         discoverLight = defaults.object(forKey: "DiscoverLight") as? Bool ?? false
         discoverIntroSeen = defaults.object(forKey: "DiscoverIntroSeen") as? Bool ?? false
+        starsUser = defaults.string(forKey: "StarsUser") ?? ""
         // (the first Mac versions kept hours, and days for backups)
         let minutes = defaults.object(forKey: "CheckEveryMinutes") as? Int ?? (defaults.object(forKey: "CheckEveryHours") as? Int).map { $0 * 60 } ?? 360
         checkEveryMinutes = Self.checkIntervals.contains { $0.minutes == minutes } ? minutes : 360
@@ -209,7 +212,7 @@ final class ViewPrefs {
         loading = true
         viewMode = fresh.viewMode; sort = fresh.sort; groupItems = fresh.groupItems; autoGroups = fresh.autoGroups; foldedSections = fresh.foldedSections; tryViewMode = fresh.tryViewMode; trySort = fresh.trySort
         tryGroup = fresh.tryGroup; appearance = fresh.appearance; discoverMode = fresh.discoverMode; discoverCategory = fresh.discoverCategory
-        discoverCompareWeek = fresh.discoverCompareWeek; discoverMacOnly = fresh.discoverMacOnly; discoverLight = fresh.discoverLight; discoverIntroSeen = fresh.discoverIntroSeen
+        discoverCompareWeek = fresh.discoverCompareWeek; discoverMacOnly = fresh.discoverMacOnly; discoverLight = fresh.discoverLight; discoverIntroSeen = fresh.discoverIntroSeen; starsUser = fresh.starsUser
         checkEveryMinutes = fresh.checkEveryMinutes; notifyOfUpdates = fresh.notifyOfUpdates; showMenuBar = fresh.showMenuBar; keepRunning = fresh.keepRunning
         confirmRemove = fresh.confirmRemove; checkOnStart = fresh.checkOnStart; installUpdatesAutomatically = fresh.installUpdatesAutomatically
         defaultPrereleases = fresh.defaultPrereleases; parallelChecks = fresh.parallelChecks; installAfterAdding = fresh.installAfterAdding

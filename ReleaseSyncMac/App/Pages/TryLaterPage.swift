@@ -4,6 +4,7 @@ import SwiftUI
 struct TryLaterPage: View {
     @Environment(LibraryModel.self) private var model
     @Environment(ViewPrefs.self) private var prefs
+    @Environment(Navigator.self) private var nav
     @State private var query = ""
     @State private var type = ""
     @State private var folded = Set<String>()
@@ -16,13 +17,15 @@ struct TryLaterPage: View {
         let r = result
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                PageHeader(title: "Try later", subtitle: "Projects you want to look at — saved without adding or installing anything.")
+                PageHeader(title: "Try later", subtitle: "Projects you want to look at, saved without adding or installing anything.")
                 if !model.tryLater.isEmpty { toolbar(r).padding(.top, 16) }
             }
             .padding(.horizontal, Theme.pagePadding).padding(.top, 14).padding(.bottom, 12)
 
             if model.tryLater.isEmpty {
-                EmptyMessage(symbol: "bookmark", title: "Nothing saved yet", message: "Projects you save to try later on your other devices show up here.").padding(.bottom, 60)
+                EmptyMessage(symbol: "bookmark", title: "Nothing saved yet", message: "Heard about something but not sure yet? Choose “Save to try later” on any Discover result, or “Try later” when you paste a link. It waits here, and shows up marked when you browse.") {
+                    Button("Browse apps") { nav.show(.discover) }.buttonStyle(PrimaryButtonStyle())
+                }.padding(.bottom, 60)
             } else if r.sections.isEmpty {
                 EmptyMessage(symbol: "magnifyingglass", title: "Nothing matches", message: "Try a different search or type.") {
                     Button("Clear filters") { query = ""; type = "" }.buttonStyle(OutlineButtonStyle())
@@ -43,6 +46,7 @@ struct TryLaterPage: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) { controls(r); Spacer(minLength: 8); shown(r) }
                 VStack(alignment: .leading, spacing: 10) { HStack(spacing: 10) { controls(r) }; shown(r) }
+                VStack(alignment: .leading, spacing: 10) { HStack(spacing: 10) { controls(r, search: 130, sort: 130) }; shown(r) }
             }
             ChipStrip {
                 ForEach(r.types) { t in Chip(title: t.name.isEmpty ? "All" : t.name, count: t.count, selected: type == t.name) { type = t.name } }
@@ -50,11 +54,11 @@ struct TryLaterPage: View {
         }
     }
 
-    private func controls(_ r: LibraryLayout.TryResult) -> some View {
+    private func controls(_ r: LibraryLayout.TryResult, search: CGFloat = 300, sort: CGFloat = 160) -> some View {
         @Bindable var prefs = prefs
         return Group {
-            SearchBox(prompt: "Search your saved projects…", text: $query, width: 300)
-            SortMenu(choices: ViewPrefs.trySorts.map { ($0.name, $0.key) }, selection: $prefs.trySort, help: "Sort by", width: 160)
+            SearchBox(prompt: "Search your saved projects…", text: $query, width: search)
+            SortMenu(choices: ViewPrefs.trySorts.map { ($0.name, $0.key) }, selection: $prefs.trySort, help: "Sort by", width: sort)
             IconButton(symbol: "rectangle.3.group", help: "Group into sections by type", size: 36, selected: prefs.tryGroup) { prefs.tryGroup.toggle() }
             if prefs.tryGroup {
                 HStack(spacing: 0) {
@@ -89,33 +93,72 @@ struct TryLaterPage: View {
     }
 }
 
-private struct OpenLinkButton: View {
+/// Details, more from the developer, the project's page, and taking it off the list.
+private struct TryButtons: View {
+    @Environment(AddModel.self) private var add
+    @Environment(RepoDetailsModel.self) private var details
+    @Environment(DiscoverModel.self) private var discover
+    @Environment(\.openURL) private var openURL
     let item: TryLaterItem
+    /// Keeps the buttons of all rows under each other, also where one of them doesn't apply.
+    var aligned = false
     var body: some View {
-        if let url = item.url {
-            Link(destination: url) {
-                Image(systemName: "arrow.up.right.square").font(.system(size: 14)).foregroundStyle(Theme.dim).frame(width: 30, height: 30)
-            }
-            .help("Open project page")
+        HStack(spacing: 2) {
+            IconButton(symbol: "info.circle", help: "Repository details", size: 30) { Task { await details.open(item) } }
+            if item.source == "github" { IconButton(symbol: "person.2", help: "More from this developer", size: 30) { discover.showOwner(source: item.source, login: item.owner) } }
+            else if aligned { Color.clear.frame(width: 30, height: 30) }
+            if let url = item.url { IconButton(symbol: "arrow.up.right.square", help: "Open project page", size: 30) { openURL(url) } }
+            IconButton(symbol: "trash", help: "Remove from this list", size: 30) { Task { await add.removeFromTryLater(item) } }
         }
+        .fixedSize()
     }
 }
 
-private struct TryActions: View {
+private struct TryMenu: View {
     @Environment(AddModel.self) private var add
+    @Environment(RepoDetailsModel.self) private var details
+    @Environment(DiscoverModel.self) private var discover
     let item: TryLaterItem
     var body: some View {
-        HStack(spacing: 8) {
-            Button { Task { await add.removeFromTryLater(item) } } label: { Image(systemName: "trash") }.buttonStyle(OutlineButtonStyle(height: 28)).help("Remove from Try later")
-            Button("Add") { Task { await add.open(item) } }.buttonStyle(PrimaryButtonStyle(height: 28)).help("Look at what it offers and add it to your library")
-        }
+        Button("Add to library…") { Task { await add.open(item) } }
+        Button("Details") { Task { await details.open(item) } }
+        Divider()
+        if item.source == "github" { Button("More from this developer") { discover.showOwner(source: item.source, login: item.owner) } }
+        if let url = item.url { Link("Open on \(RepoLinks.sourceName(item.source))", destination: url) }
+        Divider()
+        Button("Remove from Try later") { Task { await add.removeFromTryLater(item) } }
     }
+}
+
+/// The person's own note. It is saved when they leave the field or press Return.
+private struct NoteField: View {
+    @Environment(AddModel.self) private var add
+    let item: TryLaterItem
+    let prompt: String
+    var lines = 1
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField(prompt, text: $text, axis: lines > 1 ? .vertical : .horizontal).textFieldStyle(.plain).font(.system(size: 12.5)).lineLimit(1...lines).focused($focused)
+            .padding(.horizontal, 12).padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.input, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(focused ? Theme.accent : Theme.line, lineWidth: 1))
+            .onAppear { text = item.note ?? "" }
+            .onChange(of: item.note) { _, new in if !focused { text = new ?? "" } }
+            .onChange(of: focused) { _, now in if !now { save() } }
+            .onSubmit { focused = false; save() }
+            .onDisappear { save() }
+            .accessibilityLabel("Note about \(item.repo)")
+    }
+
+    private func save() { let note = text, item = item; Task { await add.setNote(note, for: item) } }
 }
 
 private struct StatsLine: View {
     let item: TryLaterItem
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             if item.stars > 0 {
                 HStack(spacing: 5) {
                     Image(systemName: "star.fill").font(.system(size: 11)).foregroundStyle(Theme.warn)
@@ -131,76 +174,72 @@ private struct StatsLine: View {
 
 struct TryCard: View {
     @Environment(AddModel.self) private var add
+    @Environment(LibraryModel.self) private var model
     let item: TryLaterItem
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 14) {
-                Avatar(name: item.repo)
+                Avatar(name: item.repo, url: model.isDemo ? nil : item.avatarUrl.flatMap(URL.init(string:)))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.repo).font(.cardTitle).foregroundStyle(Theme.text).lineLimit(1)
-                    Text("\(item.fullName) · \(RepoLinks.sourceName(item.source))").font(.faint).foregroundStyle(Theme.faint).lineLimit(1)
+                    Text(item.source == "github" ? item.fullName : "\(item.fullName) · \(RepoLinks.sourceName(item.source))").font(.faint).foregroundStyle(Theme.faint).lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                OpenLinkButton(item: item)
+                TryButtons(item: item)
             }
             Text(isBlankText(item.description) ? " " : item.description!).font(.dim).foregroundStyle(Theme.dim).lineLimit(2)
                 .frame(maxWidth: .infinity, minHeight: 36, alignment: .topLeading).padding(.vertical, 12)
             StatsLine(item: item)
-            HStack { Spacer(); TryActions(item: item) }.padding(.top, 10)
-            if !isBlankText(item.note) {
-                Label(item.note!, systemImage: "note.text").font(.system(size: 12.5)).foregroundStyle(Theme.text).lineLimit(3)
-                    .padding(.horizontal, 12).padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.input, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
-                    .padding(.top, 14)
-            }
+            NoteField(item: item, prompt: "Add a note: who recommended it, why you want it…", lines: 3).padding(.top, 14)
+            Button { Task { await add.open(item) } } label: { Text("Add to library").frame(maxWidth: .infinity) }.buttonStyle(PrimaryButtonStyle()).padding(.top, 10)
+                .help("Look at what it offers and add it to your library")
         }
         .card()
-        .contextMenu {
-            Button("Add to library…") { Task { await add.open(item) } }
-            Button("Remove from Try later") { Task { await add.removeFromTryLater(item) } }
-            if let url = item.url { Link("Open on \(RepoLinks.sourceName(item.source))", destination: url) }
-        }
+        .contextMenu { TryMenu(item: item) }
     }
 }
 
 struct TryRow: View {
     @Environment(AddModel.self) private var add
+    @Environment(LibraryModel.self) private var model
     let item: TryLaterItem
 
     var body: some View {
+        // the stats go first when there is less room, then the note moves under the rest
+        ViewThatFits(in: .horizontal) {
+            row(stats: true, note: 200)
+            row(stats: false, note: 160)
+            VStack(spacing: 10) { row(stats: false, note: nil); NoteField(item: item, prompt: "Add a note…") }
+        }
+            .card(radius: Theme.rowRadius, padding: EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+            .contextMenu { TryMenu(item: item) }
+    }
+
+    private func row(stats: Bool, note: CGFloat?) -> some View {
         HStack(spacing: 14) {
-            Avatar(name: item.repo, size: Theme.rowAvatar)
+            Avatar(name: item.repo, size: Theme.rowAvatar, url: model.isDemo ? nil : item.avatarUrl.flatMap(URL.init(string:)))
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.fullName).font(.h3).foregroundStyle(Theme.text).lineLimit(1)
                 Text(isBlankText(item.description) ? RepoLinks.sourceName(item.source) : item.description!).font(.faint).foregroundStyle(Theme.faint).lineLimit(1)
             }
-            Spacer(minLength: 10)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    if item.stars > 0 {
-                        Image(systemName: "star.fill").font(.system(size: 11)).foregroundStyle(Theme.warn)
-                        Text(item.stars.compact).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
+            .frame(minWidth: 180, idealWidth: 180, maxWidth: .infinity, alignment: .leading)
+            if stats {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        if item.stars > 0 {
+                            Image(systemName: "star.fill").font(.system(size: 11)).foregroundStyle(Theme.warn)
+                            Text(item.stars.compact).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
+                        }
+                        Pill(text: LibraryLayout.category(item), kind: .accent)
                     }
-                    Pill(text: LibraryLayout.category(item), kind: .accent)
+                    Text("Saved \(item.savedAt.friendlyAgo)").font(.faint).foregroundStyle(Theme.faint).lineLimit(1)
                 }
-                Text("Saved \(item.savedAt.friendlyAgo)").font(.faint).foregroundStyle(Theme.faint)
+                .frame(width: 180, alignment: .leading)
             }
-            .frame(minWidth: 170, alignment: .leading)
-            if !isBlankText(item.note) {
-                Text(item.note!).font(.system(size: 12.5)).foregroundStyle(Theme.text).lineLimit(2).frame(width: 200, alignment: .leading)
-                    .padding(.horizontal, 10).padding(.vertical, 7)
-                    .background(Theme.input, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            }
-            TryActions(item: item)
-            OpenLinkButton(item: item)
-        }
-        .card(radius: Theme.rowRadius, padding: EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
-        .contextMenu {
-            Button("Add to library…") { Task { await add.open(item) } }
-            Button("Remove from Try later") { Task { await add.removeFromTryLater(item) } }
-            if let url = item.url { Link("Open on \(RepoLinks.sourceName(item.source))", destination: url) }
+            if let note { NoteField(item: item, prompt: "Add a note…").frame(width: note) }
+            TryButtons(item: item, aligned: true)
+            Button("Add") { Task { await add.open(item) } }.buttonStyle(PrimaryButtonStyle(height: 30)).help("Look at what it offers and add it to your library")
         }
     }
 }
