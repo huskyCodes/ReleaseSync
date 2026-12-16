@@ -12,11 +12,13 @@ struct AppModels {
     let add: AddModel
     let discover: DiscoverModel
     let scan: ScanModel
+    let importer: ImportModel
     let scheduler: UpdateScheduler
     let lan: LanModel
     let toasts: Toasts
     let activity: ActivityLog
     let nav: Navigator
+    let actions: AppActions
 
     /// The real app.
     static func live() -> AppModels {
@@ -60,7 +62,10 @@ struct AppModels {
     init(prefs: ViewPrefs, library: LibraryModel, install: InstallModel, discover: DiscoverModel, scan: ScanModel, lan: LanModel, toasts: Toasts, activity: ActivityLog, nav: Navigator? = nil) {
         self.prefs = prefs; self.library = library; self.install = install; self.discover = discover; self.scan = scan; self.lan = lan; self.toasts = toasts; self.activity = activity
         self.nav = nav ?? Navigator()
+        actions = AppActions(library: library, install: install, prefs: prefs, toasts: toasts, log: activity, nav: self.nav)
         add = AddModel(library: library, install: install, toasts: toasts, log: activity)
+        scan.connect(library: library, install: install, prefs: prefs, toasts: toasts, log: activity)
+        importer = ImportModel(library: library, install: install, add: add, scan: scan, toasts: toasts, log: activity)
         scheduler = UpdateScheduler(library: library, install: install, prefs: prefs, log: activity)
         library.syncConfig = { prefs.syncConfig }
         library.checkConcurrency = { prefs.parallelChecks }
@@ -73,7 +78,7 @@ struct AppModels {
 extension View {
     /// Gives a screen every model it may ask for.
     func models(_ m: AppModels) -> some View {
-        environment(m.prefs).environment(m.library).environment(m.install).environment(m.add).environment(m.discover).environment(m.scan).environment(m.scheduler)
-            .environment(m.lan).environment(m.toasts).environment(m.activity).environment(m.nav)
+        environment(m.prefs).environment(m.library).environment(m.install).environment(m.add).environment(m.discover).environment(m.scan).environment(m.importer).environment(m.scheduler)
+            .environment(m.lan).environment(m.toasts).environment(m.activity).environment(m.nav).environment(m.actions)
     }
 }
