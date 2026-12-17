@@ -12,7 +12,10 @@ struct SystemProcesses: AppProcesses {
     /// Everything whose program file is inside the app, so helpers and apps without a bundle identifier are found too. The identifier alone isn't
     /// enough: it is only a name the app gives itself, and a download could use another app's to get that one closed.
     func running(in app: URL, bundleId: String?) async -> [Int32] {
-        let inside = app.resolvingSymlinksInPath().path + "/"
+        // the real path, the way the system names it (Foundation leaves out "/private")
+        guard let real = realpath(app.path, nil) else { return [] }
+        defer { free(real) }
+        let inside = String(cString: real) + "/"
         var ids = [pid_t](repeating: 0, count: max(Int(proc_listallpids(nil, 0)), 0) + 64)
         let count = proc_listallpids(&ids, Int32(ids.count * MemoryLayout<pid_t>.size))
         var found: [Int32] = []
