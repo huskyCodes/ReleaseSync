@@ -48,6 +48,7 @@ final class ShellTests: XCTestCase {
         let (d, _, _) = delegate()
         d.showWindow()
         let w = d.window!
+        w.setScale(1, room: NSSize(width: 3000, height: 2000))      // whatever screen the tests run on
         XCTAssertEqual(w.contentMinSize, MainWindow.smallest)
         w.setContentSize(MainWindow.smallest)
         w.setScale(1.5, room: NSSize(width: 3000, height: 2000))

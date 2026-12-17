@@ -104,12 +104,14 @@ struct DiscoverPage: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 14) { modes; Spacer(minLength: 8); if ranked { compare } }
                 VStack(alignment: .leading, spacing: 10) { modes; if ranked { compare } }
+                VStack(alignment: .leading, spacing: 10) { ScrollView(.horizontal, showsIndicators: false) { modes }; if ranked { compare } }
             }
             if mode == .starred { starsCard }
             else { ChipStrip { ForEach(DiscoverCatalog.categories) { c in Chip(title: c.title, selected: prefs.discoverCategory == c.key) { discover.setCategory(c.key) } } } }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 14) { macOnly; Spacer(minLength: 8); statusText; lightFull }
-                VStack(alignment: .leading, spacing: 8) { HStack(spacing: 14) { macOnly; Spacer(minLength: 8); lightFull }; statusText }
+                VStack(alignment: .leading, spacing: 8) { HStack(spacing: 14) { macOnly; Spacer(minLength: 8); lightFull }; statusLines }
+                VStack(alignment: .leading, spacing: 8) { macOnly; lightFull; statusLines }
             }
         }
         .padding(.bottom, 14)
@@ -127,6 +129,7 @@ struct DiscoverPage: View {
         .fixedSize()
     }
 
+    private var statusLines: some View { Text(discover.status).font(.faint).foregroundStyle(Theme.faint).fixedSize(horizontal: false, vertical: true) }
     private var statusText: some View { Text(discover.status).font(.faint).foregroundStyle(Theme.faint).lineLimit(1).fixedSize(horizontal: true, vertical: false) }
 
     private var lightFull: some View {

@@ -29,6 +29,7 @@ struct RootView: View {
                     .frame(maxWidth: .infinity)
                 }
                 .animation(Theme.motion(.easeOut(duration: 0.18)), value: compact)
+                .accessibilityHidden(nav.drawerApp != nil)      // covered by the details, so VoiceOver can't press anything there either
 
                 if let app = nav.drawerApp {
                     Theme.scrim.ignoresSafeArea().onTapGesture { nav.closeDrawer() }.transition(.opacity)
