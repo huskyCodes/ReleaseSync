@@ -82,6 +82,16 @@ final class InstallPlacesTests: InstallerTestCase {
         let gone = await store.record(for: key); XCTAssertNil(gone)
     }
 
+    func testReleaseSyncIsNeverTakenAwayUnderItsOwnFeet() async throws {
+        let m = installer(); try await put(m, "1.0"); let there = await store.record(for: key), record = try XCTUnwrap(there); m.ownApp = applications.appendingPathComponent("Pixel.app")
+        try fm.createDirectory(at: at("Elsewhere"), withIntermediateDirectories: true)
+        let r = request(try await zip(makeApp(version: "2.0"), as: "2.zip"), version: "v2.0")
+        guard case .failed = await stopped({ _ = try await m.uninstall(record, title: "Pixel", ask: { _ in .yes }) }) else { return XCTFail() }
+        guard case .failed = await stopped({ _ = try await m.move(record, to: at("Elsewhere"), title: "Pixel", progress: quiet) { _ in .yes } }) else { return XCTFail() }
+        guard case .failed = await stopped({ try await install(m, r) }) else { return XCTFail() }
+        XCTAssertEqual(version(), "1.0"); XCTAssertEqual(trashed, []); assertTidy()
+    }
+
     func testSomethingThatIsntAnAppIsNeverRemoved() async throws {
         let m = installer(), folder = at("Documents"); try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         let odd = InstallRecord(key: key, version: "1", bundlePath: folder.path, installedAt: .now(), assetName: "x")

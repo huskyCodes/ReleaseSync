@@ -273,7 +273,8 @@ extension MacInstaller {
         for folder in Set(folders.map { $0.standardizedFileURL }) {
             for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where name.range(of: Self.stagingName, options: .regularExpression) != nil && !isActive(name) {
                 let staging = folder.appendingPathComponent(name, isDirectory: true), replaced = staging.appendingPathComponent("replaced", isDirectory: true)
-                guard (try? fm.attributesOfItem(atPath: staging.path))?[.type] as? FileAttributeType == .typeDirectory else { continue }
+                // only this person's own: someone else who uses this Mac may be installing something right now
+                guard let about = try? fm.attributesOfItem(atPath: staging.path), about[.type] as? FileAttributeType == .typeDirectory, about[.ownerAccountID] as? Int == Int(getuid()) else { continue }
                 for app in (try? fm.contentsOfDirectory(atPath: replaced.path)) ?? [] {
                     let from = replaced.appendingPathComponent(app), to = folder.appendingPathComponent(app)
                     if fm.fileExists(atPath: to.path) { try? trash(from) } else { try? fm.moveItem(at: from, to: to) }

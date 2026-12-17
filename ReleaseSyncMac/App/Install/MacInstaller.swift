@@ -130,6 +130,8 @@ final class MacInstaller: @unchecked Sendable {
     var processes: AppProcesses = SystemProcesses()
     /// How an app is thrown away (the Trash; tests use their own).
     var trash: @Sendable (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+    /// The ReleaseSync that is running, which must not be taken away under its own feet.
+    var ownApp = Bundle.main.bundleURL
     /// How long an app gets to quit when asked.
     var quitPatience: TimeInterval = 10
     /// The free space where a folder is, or nil when that isn't known.
@@ -282,6 +284,7 @@ final class MacInstaller: @unchecked Sendable {
         case .blocked(let why): throw InstallError.blocked(why)
         case .confirm(let findings):
             if job.request.unattended { throw InstallError.skipped("Skipped automatic install: " + findings.joined(separator: "; ") + ". Open ReleaseSync and update it yourself to review it.") }
+            job.progress(InstallProgress(fraction: 0.94, text: "Waiting for your answer…"))
             guard await job.ask(.findings(findings, canTrust: a.seriousFindings.isEmpty)) != .no else { throw InstallError.cancelled }
         }
     }
@@ -527,7 +530,6 @@ final class MacInstaller: @unchecked Sendable {
     func checkPlace(_ final: URL, for key: String, incoming id: String?) async throws {
         guard fm.fileExists(atPath: final.path) else { return }
         let name = final.lastPathComponent, all = await store.all()
-        if Self.same(final, Bundle.main.bundleURL) { throw InstallError.failed("ReleaseSync can't replace itself while it is open.") }
         if all[key].map({ Self.same(URL(fileURLWithPath: $0.bundlePath), final) }) == true { return }
         if all.values.contains(where: { $0.key != key && Self.same(URL(fileURLWithPath: $0.bundlePath), final) }) { throw InstallError.blocked("\(name) is already there and belongs to another app in your library, so ReleaseSync didn't replace it.") }
         if Self.belongsToAdministrator(final) { throw InstallError.failed(Self.administratorProblem(final, "replace")) }
@@ -563,6 +565,7 @@ final class MacInstaller: @unchecked Sendable {
             for app in apps { ids += await processes.running(in: app, bundleId: Self.read(app).id) }
             return ids
         }
+        if apps.contains(where: { Self.same($0, ownApp) }) { throw InstallError.failed("That is ReleaseSync itself, which can't be \(undone) while it is open.") }
         guard !(await open()).isEmpty else { return false }
         if unattended { throw InstallError.skipped("\(title) is running, so it wasn't \(undone). It will be \(undone) after you close it.") }
         progress(InstallProgress(fraction: nil, text: "Waiting for your answer…"))
