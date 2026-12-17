@@ -94,7 +94,7 @@ final class LibraryModelTests: XCTestCase {
         try store.save(Self.library())                   // the first save also makes a safety copy
         XCTAssertEqual(store.copies().count, 1)
         try Data("{ broken".utf8).write(to: store.url)
-        XCTAssertEqual(store.load()?.apps.map(\.key), ["github:fake/one"])
+        XCTAssertEqual(store.load()?.apps.map(\.key), ["github:fake/one"]); XCTAssertTrue(store.repairNote?.contains("safety copy") == true)
         XCTAssertTrue(FileManager.default.fileExists(atPath: store.url.appendingPathExtension("damaged").path))
     }
 
@@ -140,6 +140,67 @@ final class LibraryModelTests: XCTestCase {
         let open = try withToken(), plain = try model(secrets: open, transport: MemoryTransport(text: Self.library().text()), mode: .gist)
         await plain.sync()
         XCTAssertEqual(open.reads, [SecretTarget.gitHubToken], "an unlocked library never asks about a passphrase")
+    }
+
+    func testASavedPassphraseIsAlwaysUsedAlsoAfterARestart() async throws {
+        for there in [nil, Self.library().text()] {                                 // nothing synced yet, or a copy that isn't locked
+            let secrets = try withToken(); try secrets.write(SecretTarget.syncPassphrase, "fake passphrase for tests")
+            let transport = MemoryTransport(text: there)
+            let m = try model(Self.library(), secrets: secrets, transport: transport, mode: .gist)
+            await m.sync()
+            XCTAssertEqual(m.syncState, .idle)
+            let text = await transport.text
+            XCTAssertTrue(SyncCrypto.isEncrypted(try XCTUnwrap(text)), "the library must never go out readable when a passphrase is set")
+        }
+    }
+
+    func testAPassphraseThatMayNotBeReadStopsTheSync() async throws {
+        let secrets = MemorySecrets(); try secrets.write(SecretTarget.syncPassphrase, "fake passphrase for tests"); secrets.denyReads = true
+        let transport = MemoryTransport(), m = try model(Self.library(), secrets: secrets, transport: transport, mode: .folder)
+        await m.sync()
+        guard case .keychainBlocked = m.syncState else { return XCTFail("\(m.syncState)") }
+        let writes = await transport.writes
+        XCTAssertEqual(writes, 0)
+    }
+
+    func testTheSharedFileIsWhereTheOtherDevicesLook() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("RSTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true); defer { try? FileManager.default.removeItem(at: folder) }
+        try Data("early".utf8).write(to: folder.appendingPathComponent("releasesync-library.json"))
+        let file = LibraryModel.syncFile(in: folder)
+        XCTAssertEqual(file.path, folder.appendingPathComponent("ReleaseSync/library.json").path)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "early", "what the first Mac versions wrote moves along")
+        try Data("stray".utf8).write(to: folder.appendingPathComponent("releasesync-library.json"))
+        XCTAssertEqual(try String(contentsOf: LibraryModel.syncFile(in: folder), encoding: .utf8), "early", "and never replaces what is there")
+    }
+
+    func testChangesFromOtherDevicesArePickedUpAndTold() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("RSTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true); defer { try? FileManager.default.removeItem(at: folder) }
+        let m = LibraryModel(secrets: MemorySecrets(), store: temporaryStore()); m.load()
+        m.syncConfig = { SyncConfig(mode: .folder, folder: folder) }
+        var told: [Int] = []; m.arrived = { told.append($0) }
+        await m.sync(); XCTAssertEqual(m.syncState, .idle)
+        let first = m.lastSynced
+        await m.syncIfOthersMayHaveChanged(minutes: 1)
+        XCTAssertEqual(m.lastSynced, first, "the file is as it was, so nothing is done")
+        let file = LibraryModel.syncFile(in: folder)
+        try Data(Self.library().text().utf8).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 60)], ofItemAtPath: file.path)
+        await m.syncIfOthersMayHaveChanged(minutes: 2)
+        XCTAssertEqual(m.apps.map(\.key), ["github:fake/one"]); XCTAssertEqual(told, [1])
+    }
+
+    func testARestoredLibrarySurvivesTheNextSync() async throws {
+        let transport = MemoryTransport(), m = try model(Self.library(), secrets: try withToken(), transport: transport, mode: .gist)
+        await m.sync()
+        let earlier = try XCTUnwrap(m.doc)
+        await m.edit { LibraryEdits.removeApp("github:fake/one", in: &$0, now: $1) }; await m.sync()
+        XCTAssertTrue(m.apps.isEmpty)
+        let problem = await m.restoreLibrary(earlier); await m.sync()
+        XCTAssertNil(problem); XCTAssertEqual(m.apps.map(\.key), ["github:fake/one"])
+        let text = await transport.text
+        XCTAssertEqual(try SyncDoc(text: XCTUnwrap(text)).apps.count, 1)
     }
 
     func testDecliningTheKeychainQuestionIsSaidClearlyAndCanBeRetried() async throws {

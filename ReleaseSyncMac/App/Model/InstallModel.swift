@@ -34,6 +34,8 @@ final class InstallModel {
     @ObservationIgnored private var waiting: [Question] = []
     @ObservationIgnored private var folderSave: Task<Void, Never>?
     @ObservationIgnored private var cleaned = false
+    /// Versions that couldn't be installed without a person, so they aren't downloaded again by themselves while ReleaseSync is open.
+    @ObservationIgnored private var notAlone: [String: String] = [:]
 
     /// Saves "don't ask again" for an app in the library.
     @ObservationIgnored var trustUnsigned: (_ key: String) async -> Void = { _ in }
@@ -133,7 +135,7 @@ final class InstallModel {
                                       { kind in await self?.ask(key, title, kind) ?? .no })
             } catch InstallError.cancelled { return .cancelled }
             catch is CancellationError { return .cancelled }
-            catch InstallError.skipped(let why) { return .skipped(why) }
+            catch InstallError.skipped(let why), InstallError.needsPerson(let why) { return .skipped(why) }
             catch { return .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription) }
         }
         jobs[key] = (id, task)
@@ -180,16 +182,23 @@ final class InstallModel {
         guard let asset = picked ?? (app.trackSource ? files.first : MacAssets.pick(files, pattern: app.assetPattern)) else {
             return fail("\(app.title): there's \(app.trackSource ? "nothing to download" : "no download for the Mac") in \(target).", quiet)
         }
-        let before = installedVersion(for: app.key), older = !app.trackSource && before.map { $0 != target && facts(app, info).isNewer($0, than: target) } ?? false
+        guard !unattended || notAlone[app.key] != target else { return .nothing }
+        let before = installedVersion(for: app.key), older = isOlder(target, app, info)
         let request = MacInstaller.Request(key: app.key, source: app.source, owner: app.owner, repo: app.repo, displayName: app.displayName, tag: target, asset: asset, siblings: files,
                                            trustUnsigned: app.trustUnsigned, trackSource: app.trackSource, unattended: unattended, folder: customFolder(for: app.key))
         return await run(app, "Starting…", quiet: quiet) { [self] progress, ask in
             log.add("\(older ? "Rolling back" : before != nil ? "Updating" : app.trackSource ? "Downloading the source code of" : "Installing") \(app.fullName) \(target) (\(asset.name))", .info)
-            let result = try await installer.install(request, progress: progress, ask: { [trustUnsigned] kind in
-                let answer = await ask(kind)
-                if case .findings(_, canTrust: true) = kind, answer == .yesAndMore { await trustUnsigned(request.key) }
-                return answer
-            })
+            let result: InstallResult
+            do {
+                result = try await installer.install(request, progress: progress, ask: { [trustUnsigned] kind in
+                    let answer = await ask(kind)
+                    if case .findings(_, canTrust: true) = kind, answer == .yesAndMore { await trustUnsigned(request.key) }
+                    return answer
+                })
+            } catch {
+                switch error { case InstallError.needsPerson, InstallError.blocked: if unattended { notAlone[app.key] = target }; default: break }
+                throw error
+            }
             kept[app.key] = nil
             if let record = result.record {
                 records[app.key] = record
@@ -201,6 +210,12 @@ final class InstallModel {
             if let warning = result.warning { report("\(app.title): \(warning)", .warn, toast: !quiet) }
             return result.record == nil ? .nothing : .done
         }
+    }
+
+    /// Whether installing `tag` would go back to an older version than the one that is here.
+    func isOlder(_ tag: String, _ app: SyncApp, _ info: AppRelease?) -> Bool {
+        guard !app.trackSource, let have = installedVersion(for: app.key), have != tag else { return false }
+        return facts(app, info).isNewer(have, than: tag)
     }
 
     private func fail(_ text: String, _ quiet: Bool) -> Outcome { report(text, .warn, toast: !quiet); return .failed(text) }
@@ -336,6 +351,12 @@ final class InstallModel {
         let version = VersionUtil.matchTag(read.version, in: info?.releases.map(\.tag) ?? []) ?? read.version ?? "unknown"
         await save(InstallRecord(key: app.key, version: version, bundlePath: place.path, bundleId: read.id, bundleVersion: read.version, installedAt: .now(), assetName: "(already on this Mac)"))
         report("\(app.title) \(version) is now kept up to date from here", .success, toast: true, toastText: "Found \(app.title) \(version)")
+    }
+
+    /// The app left the library, so its copy doesn't belong to an entry any more. (Its files stay.)
+    func forgetRemoved(_ key: String) async {
+        guard records[key] != nil, busy[key] == nil else { return }
+        await forget(key)
     }
 
     /// Shows the app as not installed, leaving its files alone.

@@ -9,8 +9,8 @@ A native SwiftUI app that looks and feels like [ReleaseSync on Windows](../READM
 - **Install, update, roll back, uninstall.** Disk images, zip and tar files are unpacked and checked by ReleaseSync; installer packages are handed to the macOS Installer. You can install any version, reinstall, move an app, or follow a project's source code instead of its releases. The version that is replaced is kept, so it can be put back. Uninstalled apps go to the Trash.
 - **Checks before anything is installed:** SHA-256 against what the project published, code signature, notarization, whether the developer is the same as for the copy you have, GitHub's build records, and VirusTotal if you add a key. A checksum mismatch or a broken signature always stops; anything unsigned asks first.
 - **Updates** are checked on a schedule, with a notification, a menu bar icon, and automatic updating for the apps you choose. ReleaseSync also tells you when there is a newer ReleaseSync.
-- **Backups** of your library on a schedule, and import of ReleaseSync backups from Windows, Obtainium exports and link lists.
-- **Syncing** with your other devices through a private GitHub Gist or a folder is optional, and off until you turn it on.
+- **Backups** of your library and settings on a schedule. Backups made by ReleaseSync on Windows can be restored too, and Obtainium exports and link lists can be imported.
+- **Syncing** with your other devices through a private GitHub Gist or a folder is optional, and off until you turn it on. If you set a sync passphrase, the synced copy is always locked with it.
 
 Not done yet: **Find my devices on this network** is designed (see [docs/LAN-PRESENCE.md](../docs/LAN-PRESENCE.md)); the screens exist but nothing listens or announces yet. There is no notarized download yet either, so for now you build it yourself.
 

@@ -370,7 +370,7 @@ final class ScanModel {
     func find(_ words: String) async -> Result<[RepoInfo], SourceError> {
         if isDemo { return .success([]) }
         await library.prepareClient()
-        do { return .success(try await library.sourceClient.search(words + " archived:false", sort: "stars", perPage: 20)) }
+        do { return .success(try await library.sourceClient.search(words, sort: "stars", perPage: 20)) }
         catch { return .failure(error as? SourceError ?? SourceError(error.localizedDescription)) }
     }
 

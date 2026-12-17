@@ -4,9 +4,11 @@ import ReleaseSyncKit
 /// Installer packages (.pkg) are handed to macOS Installer, which takes the person through it and asks for their password when it needs to.
 /// Afterwards ReleaseSync looks at what macOS noted down about it, to find the app it put on this Mac.
 extension MacInstaller {
+    static func packageNeedsPerson(_ r: Request) -> String { "\(r.title) comes as an installer package, which needs you. Open ReleaseSync and update it yourself." }
+
     func installPackage(_ package: URL, sha: String, checked: Assessment, _ job: Job) async throws -> InstallResult {
         let r = job.request
-        if r.unattended { throw InstallError.skipped("\(r.title) comes as an installer package, which needs you. Open ReleaseSync and update it yourself.") }
+        if r.unattended { throw InstallError.needsPerson(Self.packageNeedsPerson(r)) }
         var a = checked
         a.subject = .package
         if job.settings.verify {

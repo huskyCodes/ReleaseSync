@@ -34,6 +34,7 @@ struct DiscoverPage: View {
             .padding(.horizontal, Theme.pagePadding).padding(.top, 14).padding(.bottom, 32)
         }
         .onAppear { discover.appeared() }
+        .task { await discover.refreshToken() }
     }
 
     // MARK: header

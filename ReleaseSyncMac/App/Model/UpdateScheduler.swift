@@ -36,6 +36,8 @@ final class UpdateScheduler {
     /// When the whole library was last looked at, also before this run.
     private(set) var lastCheck: Date?
     @ObservationIgnored private var lastBackupTry = Date.distantPast
+    /// Why the last backup failed, until one works again.
+    private(set) var backupProblem: String?
     /// Posts a notification. Does nothing until the app connects it (so tests never post one).
     @ObservationIgnored var notify: @MainActor (Notice) async -> Void = { _ in }
 
@@ -43,6 +45,12 @@ final class UpdateScheduler {
         self.library = library; self.install = install; self.prefs = prefs; self.log = log; self.toasts = toasts ?? Toasts(); self.defaults = defaults ?? prefs.defaults
         selfUpdate = SelfUpdate(client: library.sourceClient)
         lastCheck = (self.defaults.object(forKey: "LastCheck") as? Double).map(Date.init(timeIntervalSince1970:))
+        library.arrived = { [weak self] n in
+            guard let self else { return }
+            let text = "Sync added \(n) app\(n == 1 ? "" : "s") from your other devices"
+            self.toasts.show(text, .success); self.log.add(text, .success)
+            Task { await self.checkAndAnnounce() }
+        }
     }
 
     /// The apps with a newer version waiting (hidden ones are left out), for the badges, the top bar and the menu bar.
@@ -66,19 +74,31 @@ final class UpdateScheduler {
         await checkSelf()
     }
 
+    /// Saves a backup in the chosen folder. Returns a problem in plain words, or nil.
+    func backUp(now: Date = Date()) async -> String? {
+        guard let doc = library.doc, !library.isDemo, !prefs.backupFolder.isEmpty else { return nil }
+        let folder = URL(fileURLWithPath: prefs.backupFolder, isDirectory: true), keep = prefs.backupKeep == 0 ? Int.max : prefs.backupKeep
+        let backup = LibraryBackup(library: doc, settings: ViewPrefs.forBackup(prefs.defaults))
+        // a network folder can take its time to answer, so this is never done on the main thread
+        do { try await Task.detached { _ = try BackupService.write(backup, to: folder, keep: keep, now: now) }.value }
+        catch {
+            backupProblem = "The last backup couldn't be saved: \(error.localizedDescription)"
+            log.add("Couldn't save the backup: \(error.localizedDescription)", .warn)
+            return backupProblem
+        }
+        prefs.lastBackup = now; backupProblem = nil
+        log.add("Saved a backup of your library and settings", .success)
+        return nil
+    }
+
     /// Saves the scheduled backup when it is due. A folder that can't be reached is tried again an hour later.
     func backUpIfDue(now: Date = Date()) async {
-        guard let doc = library.doc, !library.isDemo, !prefs.backupFolder.isEmpty, prefs.backupEveryHours > 0 else { return }
+        guard library.doc != nil, !library.isDemo, !prefs.backupFolder.isEmpty, prefs.backupEveryHours > 0 else { return }
         if let last = prefs.lastBackup, now.timeIntervalSince(last) < Double(prefs.backupEveryHours) * 3600 - 60 { return }
         guard abs(now.timeIntervalSince(lastBackupTry)) >= 3600 else { return }
         lastBackupTry = now
-        let folder = URL(fileURLWithPath: prefs.backupFolder, isDirectory: true), keep = prefs.backupKeep == 0 ? Int.max : prefs.backupKeep
-        // a network folder can take its time to answer, so this is never done on the main thread
-        do {
-            try await Task.detached { _ = try BackupService.write(doc, to: folder, keep: keep, now: now) }.value
-            prefs.lastBackup = now
-            log.add("Saved a backup of your library", .success)
-        } catch { log.add("Couldn't save the scheduled backup: \(error.localizedDescription)", .warn) }
+        let failedBefore = backupProblem != nil
+        if let problem = await backUp(now: now), !failedBefore { toasts.show(problem, .warn) }      // said once, not every hour
     }
 
     /// Whether a scheduled check is due. Counted from the last check or from when ReleaseSync opened, whichever is later ("Check when ReleaseSync
@@ -98,7 +118,7 @@ final class UpdateScheduler {
                 round += 1
                 Task { await self.backUpIfDue() }      // on its own: a slow folder must not hold up the checks
                 if round % 60 == 0 { await self.checkSelf() }
-                if self.isCheckDue() { await self.library.sync(); await self.checkAndAnnounce() }
+                if self.isCheckDue() { await self.library.sync(); await self.checkAndAnnounce() } else { await self.library.syncIfOthersMayHaveChanged(minutes: round) }
             }
         }
     }

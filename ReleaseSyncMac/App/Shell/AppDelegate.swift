@@ -9,6 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let notifier = Notifier()
     private(set) var window: MainWindow?
     private var menuBar: MenuBarItem?
+    /// Links that came in while the app was still starting.
+    private var earlyLinks: [URL] = [], started = false
     /// Quits the app (tests stand in for it).
     var quit: () -> Void = { NSApp.terminate(nil) }
     /// Puts the window in front (tests leave it off the screen).
@@ -47,8 +49,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Opens the library, then syncs, checks and backs up as the settings say. This doesn't wait for the window: at login there may be none.
     private func start() async {
         models.library.load()
+        if let note = models.library.store.repairNote { models.toasts.show(note, .warn); models.activity.add(note, .warn) }
         await models.library.loadCachedReleases()
         await models.install.load(releases: models.library.releases)
+        started = true
+        earlyLinks.forEach(follow); earlyLinks = []
         await models.scheduler.begin()
     }
 
@@ -84,6 +89,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         models.nav.show(.updates)
         showWindow()
         if updateAll { Task { [models] in await models.scheduler.updateAll() } }
+    }
+
+    // MARK: links
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls { if started { follow(url) } else { earlyLinks.append(url) } }
+    }
+
+    /// Follows a `releasesync://` link. Any web page can hold one, so a link only ever shows something: it never adds, installs or updates by itself.
+    func follow(_ url: URL) {
+        guard url.scheme?.lowercased() == "releasesync" else { return }
+        showWindow()
+        switch url.host()?.lowercased() {
+        case "add":
+            let repo = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name.lowercased() == "repo" }?.value ?? ""
+            guard repo.count < 500, RepoRef.parse(repo) != nil else { models.toasts.show("That link doesn't name a project ReleaseSync knows.", .warn); return }
+            Task { [models] in await models.add.open(repo) }
+        case "updates", "update-all": models.nav.show(.updates)
+        default: break
+        }
     }
 
     // MARK: the window

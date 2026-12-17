@@ -175,7 +175,7 @@ final class InstallPlacesTests: InstallerTestCase {
         XCTAssertEqual(asked.all, [[]], "asked, although this app is trusted unsigned"); XCTAssertEqual(result.record?.bundlePath, apps.appendingPathComponent("Pixel.app").path); XCTAssertEqual(result.record?.bundleVersion, "1.0")
         XCTAssertEqual(result.assessment?.signature, .unsigned); XCTAssertNil(result.handedOff); assertTidy()
         let alone = r.with { $0.unattended = true }
-        guard case .skipped = await stopped({ try await install(m, alone) }) else { return XCTFail() }
+        guard case .needsPerson = await stopped({ try await install(m, alone) }) else { return XCTFail() }
     }
 
     func testAPackageThatWasClosedWithoutInstallingIsSaidHonestly() async throws {

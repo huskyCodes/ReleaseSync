@@ -17,6 +17,8 @@ final class ImportModelTests: XCTestCase {
     }
 
     func testProjectsKeepTheSiteTheyAreOn() async {
+        // sites that are having trouble: that is no reason to leave the projects out
+        for path in ["/api/v4/projects/group/sub/thing", "/api/v4/projects/group/sub/thing/releases", "/api/v1/repos/fake/one", "/api/v1/repos/fake/one/releases", "/repos/fake/two", "/repos/fake/two/releases"] { ScanRig.answers[path] = reply(503) }
         r.importer.text = "https://gitlab.com/group/sub/thing\nhttps://codeberg.org/fake/one\nfake/two"; r.importer.group = "Imported"
         await r.importer.run()
         XCTAssertEqual(Set(r.library.apps.map(\.key)), ["gitlab:group/sub/thing", "codeberg:fake/one", "github:fake/two"], "AddModel.importList has to use each entry's own source")

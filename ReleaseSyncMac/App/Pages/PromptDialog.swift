@@ -61,6 +61,7 @@ struct RelinkDialog: View {
     @Environment(LibraryModel.self) private var library
     @Bindable var model: RelinkModel
     let close: () -> Void
+    @Environment(\.openURL) private var openURL
     @FocusState private var typing: Bool
 
     var body: some View {
@@ -100,11 +101,13 @@ struct RelinkDialog: View {
                     ForEach(found, id: \.fullName) { repo in
                         HStack(spacing: 10) {
                             line(repo, lines: 1)
+                            if let url = URL(string: RepoRef.urlFor(source: repo.source, owner: repo.ownerLogin, repo: repo.name)) { IconButton(symbol: "arrow.up.right.square", help: "Open project page", size: 28) { openURL(url) } }
                             Button("Use this one") { model.choose(repo) }.buttonStyle(OutlineButtonStyle(height: 28))
                         }
                         .padding(.vertical, 8)
                         if repo.fullName != found.last?.fullName { Divider().overlay(Theme.line.opacity(0.6)) }
                     }
+                    if model.canLoadMore { Button(model.isLoadingMore ? "Loading…" : "Load more") { Task { await model.loadMore() } }.buttonStyle(SoftButtonStyle()).disabled(model.isLoadingMore).padding(.vertical, 10) }
                 }
             }
             .frame(height: min(CGFloat(found.count) * 56, 280))

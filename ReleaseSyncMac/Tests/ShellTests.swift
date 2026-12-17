@@ -19,6 +19,29 @@ final class ShellTests: XCTestCase {
 
     private func settle(_ ms: Int = 60) async throws { try await Task.sleep(for: .milliseconds(ms)) }
 
+    // MARK: links
+
+    func testLinksOnlyEverShowSomething() async throws {
+        let (d, shown, _) = delegate()
+        d.follow(URL(string: "https://e.test/add?repo=fake/cool")!)
+        XCTAssertTrue(shown().isEmpty, "only its own kind of link")
+        d.follow(URL(string: "releasesync://update-all")!)
+        XCTAssertEqual(shown().count, 1); XCTAssertEqual(d.models.nav.page, .updates); XCTAssertFalse(d.models.scheduler.isUpdatingAll, "a web page can't start an update")
+        d.follow(URL(string: "releasesync://add?repo=nonsense")!)
+        XCTAssertFalse(d.models.add.isOpen); XCTAssertTrue(d.models.toasts.items.last?.message.contains("doesn't name a project") == true)
+        d.follow(URL(string: "releasesync://add?repo=fake/cool")!)
+        for _ in 0..<100 where !d.models.add.isOpen { try await settle(10) }
+        XCTAssertTrue(d.models.add.isOpen); XCTAssertTrue(d.models.library.apps.isEmpty, "adding stays the person's choice")
+    }
+
+    func testTheSidebarButtonAndTheMenuAgreeInASmallWindow() {
+        let m = AppModels.blank()
+        m.nav.smallWindow = true; m.nav.toggleSidebar(m.prefs)
+        XCTAssertTrue(m.nav.openedWhileSmall); XCTAssertFalse(m.prefs.sidebarCollapsed, "the choice for a wide window stays")
+        m.nav.smallWindow = false; XCTAssertFalse(m.nav.openedWhileSmall)
+        m.nav.toggleSidebar(m.prefs); XCTAssertTrue(m.prefs.sidebarCollapsed)
+    }
+
     // MARK: the window
 
     func testThereIsOnlyEverOneWindow() {

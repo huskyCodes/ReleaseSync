@@ -41,7 +41,7 @@ struct ReleasePicker: View {
                 if let file = pick.file, let chosen = pick.selected {
                     let busy = install.progress(for: app.key) != nil
                     ChipFlow(spacing: 8) {
-                        Button(pick.installText) { Task { await install.install(app, info: facts.info, tag: chosen.tag, asset: pick.pickedFile) } }.buttonStyle(PrimaryButtonStyle(height: 34))
+                        Button(pick.installText) { actions.askInstall(app, tag: chosen.tag, asset: pick.pickedFile) }.buttonStyle(PrimaryButtonStyle(height: 34))
                         Button { Task { await install.downloadOnly(app, tag: chosen.tag, asset: file) } } label: { Label("Download file only", systemImage: "arrow.down.to.line") }
                             .buttonStyle(SoftButtonStyle()).help("Download only, don't install")
                     }

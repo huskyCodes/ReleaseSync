@@ -6,16 +6,15 @@ struct RootView: View {
     @Environment(LibraryModel.self) private var model
     @Environment(ViewPrefs.self) private var prefs
     @Environment(Navigator.self) private var nav
-    /// In a small window the sidebar shows icons only, until the person opens it there.
-    @State private var openedWhileSmall = false
 
     static let compactBelow: CGFloat = 980, narrowBelow: CGFloat = 1180
 
     var body: some View {
         GeometryReader { space in
             let small = space.size.width < Self.compactBelow
-            let compact = small ? !openedWhileSmall : prefs.sidebarCollapsed
-            let toggle = { if small { openedWhileSmall.toggle() } else { prefs.sidebarCollapsed.toggle() } }
+            // (the width decides at once; the navigator hears of it a moment later, for the menu)
+            let compact = small ? !(nav.smallWindow && nav.openedWhileSmall) : prefs.sidebarCollapsed
+            let toggle = { nav.toggleSidebar(prefs) }
             ZStack(alignment: .trailing) {
                 HStack(spacing: 0) {
                     Sidebar(compact: compact, toggle: toggle)
@@ -44,7 +43,7 @@ struct RootView: View {
                 ToastStack()
             }
             .animation(Theme.motion(.easeOut(duration: 0.22)), value: nav.drawerApp?.key)
-            .onChange(of: small) { _, _ in openedWhileSmall = false }
+            .onChange(of: small, initial: true) { _, now in nav.smallWindow = now }
         }
         .background(Theme.bg.ignoresSafeArea())
         .background(escapeToClose)

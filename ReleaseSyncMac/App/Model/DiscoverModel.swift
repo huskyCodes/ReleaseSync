@@ -236,6 +236,7 @@ final class DiscoverModel {
     /// Reads everything the person has starred (their stars are public, so no token is needed), then shows it.
     func syncStars() {
         guard !isDemo else { say("This is a demo, so nothing is looked up.", .info); return }
+        if isBlankText(prefs.starsUser) { prefs.starsUser = prefs.gitHubLogin }          // signed in: no need to type it
         guard let user = StarsStore.cleanUser(prefs.starsUser) else { say(prefs.starsUser.isEmpty ? "Type your GitHub username first" : "That doesn't look like a GitHub username", .warn); return }
         prefs.starsUser = user
         run("Reading \(user)'s stars…") { m in
@@ -254,18 +255,18 @@ final class DiscoverModel {
         starsQuery = text
         guard !isDemo, showing == .browse, prefs.discoverMode == .starred else { return }
         let pause = typingPause
-        run(status) { m in try await Task.sleep(for: pause); try await m.fillStars() }
+        run(status, clear: false) { m in try await Task.sleep(for: pause); m.items = []; try await m.fillStars() }       // what is on screen stays until the typing stops
     }
 
     private func fillStars() async throws {
         let saved = await stars.stars()
         await meter.update(from: client)
         try Task.checkCancellation()
-        if prefs.starsUser.isEmpty { prefs.starsUser = saved.user }
+        if prefs.starsUser.isEmpty { prefs.starsUser = saved.user.isEmpty ? prefs.gitHubLogin : saved.user }
         hasStars = !saved.items.isEmpty; baseline = nil
         guard !saved.items.isEmpty else {
             status = ""
-            notice = saved.user.isEmpty ? "Enter your GitHub username and press “Sync stars” to bring in everything you've starred." : "No starred projects found for that account."
+            notice = saved.user.isEmpty && !prefs.starsUser.isEmpty ? "Press “Sync stars” to bring in everything you've starred." : saved.user.isEmpty ? "Enter your GitHub username and press “Sync stars” to bring in everything you've starred." : "No starred projects found for that account."
             return
         }
         let matching = StarsStore.filter(saved.items, starsQuery)
@@ -391,6 +392,16 @@ final class DiscoverModel {
     func waitForPrefetch() async { await prefetchTask?.value }
     /// Waits for the list that is being built (used by tests).
     func waitUntilIdle() async { await task?.value }
+
+    /// A token was saved or removed since the last list: what is said about it has to follow, and a list that was cut short can be loaded now.
+    func refreshToken() async {
+        guard !isDemo, !isBusy else { return }
+        await prepare()
+        let now = await client.hasToken
+        guard now != hasToken else { return }
+        hasToken = now
+        if now, limitReached { tryAgain() }
+    }
 
     func appeared() { if showing == .browse && items.isEmpty && !isBusy && error == nil && notice == nil && !isDemo { load() } }
 }

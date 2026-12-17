@@ -251,7 +251,7 @@ private struct GeneralSettings: View {
                 Picker("Start page", selection: $prefs.startPage) { ForEach(Page.primary) { Text($0.title).tag($0) } }.labelsHidden().frame(width: 160)
             }
             SettingsDivider()
-            SwitchRow(title: "Confirm before removing apps", detail: "Ask first when taking something out of your library or uninstalling it.", isOn: $prefs.confirmRemove)
+            SwitchRow(title: "Confirm before removing apps", detail: "Ask first when taking something out of your library. Uninstalling an app always asks.", isOn: $prefs.confirmRemove)
         }
         .task { await login.refresh() }
         // the person may have changed it in System Settings meanwhile

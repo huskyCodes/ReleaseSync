@@ -5,12 +5,10 @@ struct TryLaterPage: View {
     @Environment(LibraryModel.self) private var model
     @Environment(ViewPrefs.self) private var prefs
     @Environment(Navigator.self) private var nav
-    @State private var query = ""
-    @State private var type = ""
-    @State private var folded = Set<String>()
+    @Environment(AppActions.self) private var actions
 
     private var result: LibraryLayout.TryResult {
-        LibraryLayout.tryLater(model.tryLater, type: type, query: query, sort: prefs.trySort, group: prefs.tryGroup)
+        LibraryLayout.tryLater(model.tryLater, type: actions.tryType, query: actions.tryQuery, sort: prefs.trySort, group: prefs.tryGroup)
     }
 
     var body: some View {
@@ -28,7 +26,7 @@ struct TryLaterPage: View {
                 }.padding(.bottom, 60)
             } else if r.sections.isEmpty {
                 EmptyMessage(symbol: "magnifyingglass", title: "Nothing matches", message: "Try a different search or type.") {
-                    Button("Clear filters") { query = ""; type = "" }.buttonStyle(OutlineButtonStyle())
+                    Button("Clear filters") { actions.tryQuery = ""; actions.tryType = "" }.buttonStyle(OutlineButtonStyle())
                 }.padding(.bottom, 60)
             } else {
                 ScrollView {
@@ -37,7 +35,7 @@ struct TryLaterPage: View {
                 }
             }
         }
-        .onChange(of: model.tryLater.count) { _, _ in if !type.isEmpty && !model.tryLater.contains(where: { LibraryLayout.category($0) == type }) { type = "" } }
+        .onChange(of: model.tryLater.count) { _, _ in if !actions.tryType.isEmpty && !model.tryLater.contains(where: { LibraryLayout.category($0) == actions.tryType }) { actions.tryType = "" } }
     }
 
     private func toolbar(_ r: LibraryLayout.TryResult) -> some View {
@@ -49,21 +47,22 @@ struct TryLaterPage: View {
                 VStack(alignment: .leading, spacing: 10) { HStack(spacing: 10) { controls(r, search: 130, sort: 130) }; shown(r) }
             }
             ChipStrip {
-                ForEach(r.types) { t in Chip(title: t.name.isEmpty ? "All" : t.name, count: t.count, selected: type == t.name) { type = t.name } }
+                ForEach(r.types) { t in Chip(title: t.name.isEmpty ? "All" : t.name, count: t.count, selected: actions.tryType == t.name) { actions.tryType = t.name } }
             }
         }
     }
 
     private func controls(_ r: LibraryLayout.TryResult, search: CGFloat = 300, sort: CGFloat = 160) -> some View {
         @Bindable var prefs = prefs
+        @Bindable var actions = actions
         return Group {
-            SearchBox(prompt: "Search your saved projects…", text: $query, width: search)
+            SearchBox(prompt: "Search your saved projects…", text: $actions.tryQuery, width: search)
             SortMenu(choices: ViewPrefs.trySorts.map { ($0.name, $0.key) }, selection: $prefs.trySort, help: "Sort by", width: sort)
             IconButton(symbol: "rectangle.3.group", help: "Group into sections by type", size: 36, selected: prefs.tryGroup) { prefs.tryGroup.toggle() }
             if prefs.tryGroup {
                 HStack(spacing: 0) {
-                    IconButton(symbol: "chevron.up.2", help: "Fold all sections") { folded = Set(r.sections.map(\.title)) }
-                    IconButton(symbol: "chevron.down.2", help: "Open all sections") { folded = [] }
+                    IconButton(symbol: "chevron.up.2", help: "Fold all sections") { actions.tryFolded = Set(r.sections.map(\.title)) }
+                    IconButton(symbol: "chevron.down.2", help: "Open all sections") { actions.tryFolded = [] }
                 }
                 .padding(2).background(Theme.soft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
@@ -76,7 +75,7 @@ struct TryLaterPage: View {
     }
 
     @ViewBuilder private func sectionView(_ title: String, _ items: [TryLaterItem]) -> some View {
-        let open = Binding(get: { !folded.contains(title) }, set: { if $0 { folded.remove(title) } else { folded.insert(title) } })
+        let open = Binding(get: { !actions.tryFolded.contains(title) }, set: { if $0 { actions.tryFolded.remove(title) } else { actions.tryFolded.insert(title) } })
         VStack(alignment: .leading, spacing: 10) {
             if prefs.tryGroup && !title.isEmpty { SectionHeader(title: title, count: items.count, open: open) }
             if open.wrappedValue || !prefs.tryGroup {

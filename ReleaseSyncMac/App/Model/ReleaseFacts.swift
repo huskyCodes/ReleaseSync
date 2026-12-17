@@ -59,11 +59,15 @@ struct ReleaseFacts {
     /// Whether the latest release has anything that installs on this Mac (the same question Install answers). Nil until the releases are known.
     var hasMacBuild: Bool? { hasRelease ? macAsset != nil || app.trackSource : nil }
 
+    /// The last look at an installed app went wrong, so "Up to date" can't be said. (A project without any releases is no mistake.)
+    private var checkFailed: Bool { isInstalled && !isBlankText(info?.lastError) && !info!.lastError!.hasPrefix("No ") }
+
     var statusText: String {
         if busy != nil { return "Working…" }
         if hasUpdate { return app.trackSource ? "New source code" : "Update available" }
         if updateIgnored { return isSkipped ? "Skipped \(latestTag)" : "Update ignored" }
         if info?.repoMissing == true { return "Project not found" }
+        if checkFailed { return "Check failed" }
         if isInstalled { return !hasRelease ? "Installed" : app.trackSource ? "Latest source" : "Up to date" }
         if !checked { return "Not checked yet" }
         if !hasRelease { return (info?.lastError ?? "").hasPrefix("No ") ? "No releases" : "Check failed" }
@@ -75,6 +79,7 @@ struct ReleaseFacts {
         if hasUpdate { return .accent }
         if updateIgnored { return .warn }
         if info?.repoMissing == true { return .danger }
+        if checkFailed { return .danger }
         if isInstalled { return .success }
         if !checked { return .neutral }
         if !hasRelease { return (info?.lastError ?? "").hasPrefix("No ") ? .neutral : .danger }

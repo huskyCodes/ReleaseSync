@@ -14,6 +14,8 @@ final class AddModelTests: XCTestCase {
                 return reply(200, #"[{"tag_name":"v1.0","published_at":"2026-01-01T00:00:00Z","assets":[{"name":"Cool-1.0-universal.dmg","size":1000,"browser_download_url":"https://e.test/Cool-1.0-universal.dmg"},{"name":"Cool-1.0-setup.exe","browser_download_url":"https://e.test/Cool-1.0-setup.exe"}]}]"#, headers: headers)
             case "/repos/fake/winonly": return reply(200, #"{"full_name":"fake/winonly","name":"winonly","owner":{"login":"fake"},"stargazers_count":3}"#, headers: headers)
             case "/repos/fake/winonly/releases": return reply(200, #"[{"tag_name":"v1","assets":[{"name":"W.exe","browser_download_url":"https://e.test/W.exe"}]}]"#, headers: headers)
+            case "/repos/fake/other": return reply(200, #"{"full_name":"fake/other","name":"other","owner":{"login":"fake"}}"#, headers: headers)
+            case "/repos/fake/other/releases": return reply(200, "[]", headers: headers)
             case "/search/repositories": return reply(200, #"{"items":[{"full_name":"fake/cool","name":"cool","owner":{"login":"fake"},"stargazers_count":500}]}"#, headers: ["x-ratelimit-resource": "search"])
             default: return reply(404)
             }
@@ -324,5 +326,12 @@ final class AddModelTests: XCTestCase {
         XCTAssertTrue(r.add.importStatus.contains("already in your library"), r.add.importStatus)
         await r.add.importList("   ", group: "", installAfter: false)
         XCTAssertTrue(r.add.importStatus.contains("Paste some"))
+    }
+
+    func testImportedLinksThatLeadNowhereAreNotKept() async throws {
+        let r = try await rig()
+        await r.add.importList("fake/cool\nfake/gone", group: "Browsers & Internet", installAfter: false)
+        XCTAssertEqual(r.library.apps.map(\.key), ["github:fake/cool"]); XCTAssertTrue(r.add.importStatus.contains("1 couldn't be found"), r.add.importStatus)
+        XCTAssertEqual(r.library.customGroups, [], "a type doesn't become one of the person's own groups")
     }
 }

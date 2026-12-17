@@ -22,6 +22,10 @@ targets:
       properties:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # links like releasesync://add?repo=owner/name
+        CFBundleURLTypes:
+          - CFBundleURLName: io.github.huskycodes.ReleaseSync
+            CFBundleURLSchemes: [releasesync]
         NSLocalNetworkUsageDescription: ReleaseSync looks for your own devices on this network so it can show which ones are online. Nothing leaves your network.
         NSBonjourServices:
           - _releasesync._tcp

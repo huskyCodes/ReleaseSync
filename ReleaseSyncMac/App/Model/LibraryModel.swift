@@ -59,13 +59,31 @@ final class LibraryModel {
     private let makeTransport: @Sendable (SyncConfig, String?) -> SyncTransport?
     private var syncTask: Task<Void, Never>?
     private var syncAgain = false
+    /// When the file in the shared folder was last written, as of the last round.
+    private var syncedFileDate: Date?
+    /// Hears how many apps came in from the other devices.
+    @ObservationIgnored var arrived: (Int) -> Void = { _ in }
+    /// Hears which gist the library is kept in, once it has been found or made.
+    @ObservationIgnored var foundGist: (String) -> Void = { _ in }
 
     static func standardTransport(_ config: SyncConfig, _ token: String?) -> SyncTransport? {
         switch config.mode {
         case .off: return nil
         case .gist: return token.map { GistTransport(token: $0, gistId: config.gistId) }
-        case .folder: return config.folder.map { FolderTransport(file: $0.appendingPathComponent("releasesync-library.json")) }
+        case .folder: return config.folder.map { FolderTransport(file: syncFile(in: $0)) }
         }
+    }
+
+    /// The synced library in a shared folder: the same place on every kind of device (docs/SYNC-FORMAT.md).
+    nonisolated static func syncFile(in folder: URL) -> URL {
+        let file = folder.appendingPathComponent("ReleaseSync", isDirectory: true).appendingPathComponent("library.json"), fm = FileManager.default
+        // the first Mac versions kept it under a name of their own, where the other devices never looked
+        let old = folder.appendingPathComponent("releasesync-library.json")
+        if !fm.fileExists(atPath: file.path), fm.fileExists(atPath: old.path) {
+            try? fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? fm.moveItem(at: old, to: file)
+        }
+        return file
     }
 
     init(secrets: SecretStore, store: LibraryStore,
@@ -131,12 +149,10 @@ final class LibraryModel {
         return nil
     }
 
-    /// Puts an earlier copy of the library back (the caller keeps a copy of what exists now first).
-    func replaceLibrary(with restored: SyncDoc) {
-        guard !isDemo else { return }
-        doc = restored
-        try? store.save(restored)
-        scheduleSync()
+    /// Puts an earlier library back, after keeping a copy of the one that is here now. Returns a problem in plain words, or nil.
+    func restoreLibrary(_ earlier: SyncDoc) async -> String? {
+        if let doc, !isDemo { store.makeCopyNow(doc) }
+        return await edit { current, now in current = earlier.restored(over: current, now: now); return true }
     }
 
     // MARK: syncing with other devices (optional)
@@ -158,7 +174,7 @@ final class LibraryModel {
         guard config.mode != .off else { syncState = .off; return }
         if syncState == .syncing { syncAgain = true; return }
         guard let sent = doc else { return }
-        syncState = .syncing
+        syncState = .syncing; syncedFileDate = await Self.fileDate(config)
         defer { if syncAgain { syncAgain = false; Task { await self.sync() } } }
         do {
             var token: String?
@@ -168,15 +184,17 @@ final class LibraryModel {
                 await client.setToken(t)
             }
             guard let transport = makeTransport(config, token) else { syncState = .failed(config.mode == .folder ? "Choose a folder to sync through (Settings, Data)." : "Add your GitHub token in Settings first."); return }
-            // the passphrase is looked up only when the synced library turns out to be locked: most people never get that second question from macOS
+            // a passphrase that is set is always used, also when the synced copy is new or not locked yet: the library must never go out readable.
+            // (Looking whether there is one doesn't make macOS ask anything, so people without one never get that second question.)
             var passphrase = cache[SecretTarget.syncPassphrase] ?? nil
-            var outcome = await attempt(transport, passphrase, sent)
-            if case .failure(let error as SyncError) = outcome, error.kind == .passphrase, cache[SecretTarget.syncPassphrase] == nil {
+            if cache[SecretTarget.syncPassphrase] == nil, try await isSaved(SecretTarget.syncPassphrase) {
                 passphrase = try await secret(SecretTarget.syncPassphrase)
-                if let p = passphrase, !p.isEmpty { outcome = await attempt(transport, p, sent) }
+                guard passphrase?.isEmpty == false else { syncState = .needsPassphrase(wrong: false); return }
             }
-            switch outcome {
+            switch await attempt(transport, passphrase, sent) {
             case .success(let result):
+                if let gist = transport as? GistTransport, let id = await gist.gistId, id != config.gistId { foundGist(id) }
+                syncedFileDate = await Self.fileDate(config)
                 // anything changed on this Mac while the round ran is merged back in rather than lost
                 let current = doc ?? sent
                 let merged = current == sent ? result.doc : SyncMerger.merge(result.doc, current, now: .now())
@@ -185,6 +203,8 @@ final class LibraryModel {
                 lastSynced = Date()
                 syncState = .idle
                 if current != sent { scheduleSync() }
+                let known = Set(current.apps.map(\.key)), new = merged.apps.filter { !known.contains($0.key) }.count
+                if new > 0 { arrived(new) }
             case .failure(let error as SyncError) where error.kind == .passphrase:
                 syncState = .needsPassphrase(wrong: !(passphrase ?? "").isEmpty)
             case .failure(let error):
@@ -196,6 +216,23 @@ final class LibraryModel {
         }
     }
 
+    /// Picks up what other devices changed, `minutes` after the app opened: a shared folder is looked at every minute (it costs nothing while the file
+    /// stays the same), a Gist every 15 minutes.
+    func syncIfOthersMayHaveChanged(minutes: Int) async {
+        guard !isDemo else { return }
+        switch syncConfig().mode {
+        case .off: return
+        case .gist: if minutes % 15 == 0 { await sync() }
+        case .folder: if minutes % 15 == 0 { await sync() } else if await Self.fileDate(syncConfig()) != syncedFileDate { await sync() }
+        }
+    }
+
+    /// (Not asked on the main thread: a network folder can take its time to answer.)
+    private static func fileDate(_ config: SyncConfig) async -> Date? {
+        guard config.mode == .folder, let folder = config.folder else { return nil }
+        return await Task.detached { (try? FileManager.default.attributesOfItem(atPath: syncFile(in: folder).path))?[.modificationDate] as? Date }.value
+    }
+
     /// The old name for syncing, still used by the Check button.
     func refresh() async { await sync() }
 
@@ -204,11 +241,8 @@ final class LibraryModel {
         catch { return .failure(error) }
     }
 
-    /// Forgets what was saved about the apps' releases, so the next check fetches everything again.
-    func clearUpdateCache() async {
-        await releaseStore.forget()
-        releases = [:]
-    }
+    /// The next check fetches everything again. What is known about the apps stays on screen until then.
+    func clearUpdateCache() async { await releaseStore.forget() }
 
     /// How many apps are checked at the same time (from Settings).
     var checkConcurrency: () -> Int = { 4 }
@@ -279,6 +313,11 @@ final class LibraryModel {
         let value = try await Task.detached { try secrets.read(target) }.value
         cache[target] = .some(value)
         return value
+    }
+
+    private func isSaved(_ target: String) async throws -> Bool {
+        let secrets = self.secrets
+        return try await Task.detached { try secrets.exists(target) }.value
     }
 
     /// Whether something is saved. This looks at the Keychain item without opening it, so it never triggers a question.

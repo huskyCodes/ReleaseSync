@@ -12,6 +12,10 @@ final class LibraryStore: @unchecked Sendable {
     static let copyEvery: TimeInterval = 12 * 3600
     /// Whether dated copies are made by themselves (from Settings). Copies asked for by hand are always made.
     var automaticCopies: () -> Bool = { true }
+    /// The ordinary settings that go into each copy, beside the library.
+    var settings: () -> [JSONMember] = { [] }
+    /// Set when the library file was damaged or gone and an earlier copy took its place: what to tell the person.
+    private(set) var repairNote: String?
 
     init(url: URL) { self.url = url }
 
@@ -26,18 +30,23 @@ final class LibraryStore: @unchecked Sendable {
     /// The saved library, or nil when there isn't one yet. A damaged file is set aside and the newest good safety copy is used instead.
     func load() -> SyncDoc? {
         lock.lock(); defer { lock.unlock() }
-        guard let data = try? Data(contentsOf: url) else { return newestGoodCopy() }
+        guard let data = try? Data(contentsOf: url) else {
+            let copy = newestGoodCopy()
+            if copy != nil { repairNote = "Your library file was missing, so ReleaseSync put back its newest safety copy." }
+            return copy
+        }
         if let text = String(data: data, encoding: .utf8), let doc = try? SyncDoc(text: text) { return doc }
         let aside = url.appendingPathExtension("damaged")
         try? fm.removeItem(at: aside)
         try? fm.moveItem(at: url, to: aside)
-        return newestGoodCopy()
+        let copy = newestGoodCopy()
+        repairNote = copy != nil ? "Your library file was damaged, so ReleaseSync put back its newest safety copy. The damaged file was kept in the data folder."
+                                 : "Your library file was damaged and there was no safety copy to put back, so the library is empty. The damaged file was kept in the data folder."
+        return copy
     }
 
     private func newestGoodCopy() -> SyncDoc? {
-        for copy in copies() {
-            if let text = try? String(contentsOf: copy.url, encoding: .utf8), let doc = try? SyncDoc(text: text) { return doc }
-        }
+        for copy in copies() { if let saved = read(copy) { return saved.library } }
         return nil
     }
 
@@ -65,18 +74,15 @@ final class LibraryStore: @unchecked Sendable {
         try? fm.createDirectory(at: copiesFolder, withIntermediateDirectories: true)
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
         let target = copiesFolder.appendingPathComponent("library-\(stamp).json")
-        try? Data(doc.text().utf8).write(to: target, options: .atomic)
+        try? Data(LibraryBackup(library: doc, settings: settings()).text().utf8).write(to: target, options: .atomic)
         for old in copies().dropFirst(Self.copiesKept) { try? fm.removeItem(at: old.url) }
     }
 
     /// Makes a copy now (before a big import, say).
     func makeCopyNow(_ doc: SyncDoc) { lock.lock(); defer { lock.unlock() }; copyIfDue(doc, force: true) }
 
-    /// The library as it was in `copy`. (The caller saves what exists now first, so going back can be undone.)
-    func read(_ copy: Copy) -> SyncDoc? {
-        guard let text = try? String(contentsOf: copy.url, encoding: .utf8) else { return nil }
-        return try? SyncDoc(text: text)
-    }
+    /// The library and the settings as they were in `copy`.
+    func read(_ copy: Copy) -> LibraryBackup? { (try? String(contentsOf: copy.url, encoding: .utf8)).flatMap(LibraryBackup.init(text:)) }
 }
 
 /// How this library is kept in step with other devices. Off until the person sets it up.

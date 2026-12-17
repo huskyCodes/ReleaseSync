@@ -26,7 +26,7 @@ struct ReleaseSyncApp: App {
                     Button("Find or Add…") { delegate.showWindow(); nav.focusSearch() }.keyboardShortcut("f", modifiers: .command)
                 }
                 CommandGroup(replacing: .sidebar) {
-                    Button("Collapse or Expand Sidebar") { models.prefs.sidebarCollapsed.toggle() }.keyboardShortcut("s", modifiers: [.command, .control])
+                    Button("Collapse or Expand Sidebar") { nav.toggleSidebar(models.prefs) }.keyboardShortcut("s", modifiers: [.command, .control])
                     Divider()
                     Button("Bigger") { models.prefs.stepInterfaceSize(1) }.keyboardShortcut("+", modifiers: .command)
                     Button("Smaller") { models.prefs.stepInterfaceSize(-1) }.keyboardShortcut("-", modifiers: .command)

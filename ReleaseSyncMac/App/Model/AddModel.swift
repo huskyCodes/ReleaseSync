@@ -272,7 +272,7 @@ final class AddModel {
         let pattern = p.asset.flatMap { $0 != p.automatic ? Self.assetPattern(for: $0.name) : nil }
         let problem = await library.edit { doc, now in
             guard LibraryEdits.addApp(source: info.source, owner: info.ownerLogin, repo: info.name, assetPattern: pattern, includePrereleases: p.includePrereleases, in: &doc, now: now) else { return false }
-            if !group.isEmpty { _ = LibraryEdits.setGroup(key, group, in: &doc, now: now) }
+            if !group.isEmpty { _ = LibraryEdits.setGroup(key, group, addingGroup: !Categorizer.allCategories.contains(group), in: &doc, now: now) }
             if source { _ = LibraryEdits.setTrackSource(key, true, in: &doc, now: now) }
             return true
         }
@@ -374,19 +374,31 @@ final class AddModel {
                         let key = e.key
                         if let name = e.name, !name.isEmpty, name.caseInsensitiveCompare(e.repo) != .orderedSame { _ = LibraryEdits.setDisplayName(key, name, in: &doc, now: now) }
                         if e.prereleases { _ = LibraryEdits.setIncludePrereleases(key, true, in: &doc, now: now) }
-                        let g = !chosenGroup.isEmpty ? chosenGroup : (e.group ?? "")
-                        if !g.trimmingCharacters(in: .whitespaces).isEmpty { _ = LibraryEdits.setGroup(key, g, in: &doc, now: now) }
+                        let g = !chosenGroup.isEmpty ? chosenGroup : (e.group ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !g.isEmpty { _ = LibraryEdits.setGroup(key, g, addingGroup: !Categorizer.allCategories.contains(g), in: &doc, now: now) }
                     }
                 }
                 return changed
             }
             if let problem { importStatus = problem; toasts.show(problem, .error); return }
-            var parts = ["Imported \(fresh.count) project\(fresh.count == 1 ? "" : "s")"]
+            importStatus = "Looking them up…"
+            let stopped = await library.checkForUpdates(manual: false)?.stoppedEarly == true
+            // a check that was already running (or was cut short) left some out
+            if !stopped { for e in fresh where library.releases[e.key]?.lastChecked == nil { await library.checkApp(e.key) } }
+            // a link that leads nowhere isn't kept; one that couldn't be looked at just now is, and fills in at the next check
+            let gone = fresh.filter { library.releases[$0.key]?.repoMissing == true }
+            if !gone.isEmpty {
+                await library.edit { doc, now in for e in gone { _ = LibraryEdits.removeApp(e.key, in: &doc, now: now) }; return true }
+                for e in gone { log.add("Import: \(e.owner)/\(e.repo) can't be found, so it wasn't added", .warn) }
+            }
+            let n = fresh.count - gone.count, did = "Imported \(n) project\(n == 1 ? "" : "s")"
+            var parts = [did]
             if already > 0 { parts.append("\(already) already in your library") }
+            if !gone.isEmpty { parts.append("\(gone.count) couldn't be found (see Activity)") }
             if parsed.skipped > 0 { parts.append("\(parsed.skipped) skipped (no project link)") }
+            if stopped { parts.append("the details of some fill in later, because GitHub's allowance for requests is nearly used up") }
             importStatus = parts.joined(separator: "  ·  ")
-            log.add(importStatus, .success); toasts.show("Imported \(fresh.count) project\(fresh.count == 1 ? "" : "s")", .success)
-            await library.checkForUpdates(manual: false)
+            log.add(importStatus, n > 0 ? .success : .warn); toasts.show(did + (gone.isEmpty ? "" : ", \(gone.count) couldn't be found"), gone.isEmpty ? .success : .warn)
             if installAfter {
                 for e in fresh {
                     let key = e.key

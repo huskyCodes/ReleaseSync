@@ -22,6 +22,12 @@ final class ReleaseFactsTests: XCTestCase {
         }
     }
 
+    func testAFailedCheckIsntCalledUpToDate() {
+        let failed = ReleaseFacts(app(), info(error: "GitHub is not reachable."), installed: "v1.0")
+        XCTAssertEqual(failed.statusText, "Check failed"); if case .danger = failed.statusKind {} else { XCTFail() }
+        XCTAssertNotEqual(ReleaseFacts(app(), info(tag: nil, error: "No releases published yet."), installed: "v1.0").statusText, "Check failed")
+    }
+
     func testAMacBuildMeansItCouldBeInstalled() {
         let f = ReleaseFacts(app(), info(assets: ["Tool-1.0-universal.dmg", "Tool-1.0-setup.exe"]))
         XCTAssertEqual(f.statusText, "Not installed"); XCTAssertEqual(f.versionText, "v1.0 available"); XCTAssertEqual(f.hasMacBuild, true)

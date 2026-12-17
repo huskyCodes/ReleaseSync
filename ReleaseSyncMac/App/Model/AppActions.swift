@@ -25,6 +25,10 @@ final class AppActions {
     /// What the Library page shows. Kept here so it is still the same after a look at another page.
     var status = LibraryLayout.Status.all
     var query = ""
+    /// The same for the Try later page.
+    var tryType = ""
+    var tryQuery = ""
+    var tryFolded = Set<String>()
 
     /// Opens a project's details window, or its developer's page. Nothing in the menus offers these until the screens that show them have set them.
     @ObservationIgnored var showDetails: ((SyncApp) -> Void)?
@@ -52,6 +56,17 @@ final class AppActions {
     }
 
     // MARK: installing, opening, finding
+
+    /// Installs a version the person picked. Going back to an older one is asked about first.
+    func askInstall(_ app: SyncApp, tag: String, asset: AssetInfo?) {
+        guard !isBusy(app) else { return }
+        let app = current(app), known = info(app)
+        let go: @MainActor () -> Void = { [self] in Task { await install.install(app, info: known, tag: tag, asset: asset) } }
+        guard install.isOlder(tag, app, known) else { go(); return }
+        prompt = AppPrompt(title: "Go back to \(tag)?",
+                           message: "You have \(facts(app).installed ?? "a newer version"). ReleaseSync will install \(tag) over it. Its settings and data are left alone, but some apps can't read what a newer version of themselves has saved.",
+                           ok: "Install the older version") { _, _ in go(); return nil }
+    }
 
     func installOrUpdate(_ app: SyncApp) async { await install.install(current(app), info: info(app)) }
 
@@ -152,7 +167,9 @@ final class AppActions {
     private func look(_ app: SyncApp, fresh: Bool) async -> String? {
         checking.insert(app.key)
         defer { checking.remove(app.key) }
-        return await library.checkApp(app.key, fresh: fresh)
+        let problem = await library.checkApp(app.key, fresh: fresh)
+        await install.reconcile(releases: library.releases)          // it may have updated itself
+        return problem
     }
 
     /// Skips the latest version, or stops skipping it.
@@ -269,8 +286,8 @@ final class AppActions {
     /// Takes an app out of the library. `always` asks even when the person turned such questions off (a key press is easy to make by accident).
     func askRemove(_ app: SyncApp, always: Bool = false) {
         guard !isBusy(app) else { return }
-        guard prefs.confirmRemove || always else { Task { await remove(app) }; return }
         let installed = facts(app).isInstalled, removable = installed && install.canOpen(app)
+        guard prefs.confirmRemove || always || removable else { Task { await remove(app) }; return }          // one that is here could be removed along with it, so that is always asked
         prompt = AppPrompt(title: "Stop tracking \(app.title)?",
                            message: installed ? "ReleaseSync will stop tracking it and stop checking for updates. The app itself stays on your Mac, untouched." : "ReleaseSync will stop tracking it.",
                            ok: "Stop tracking", check: removable ? (app.trackSource ? "Also delete the files ReleaseSync downloaded (other files in that folder stay)" : "Also move \(app.title) to the Trash") : nil) { [self] _, ticked in
@@ -287,6 +304,7 @@ final class AppActions {
 
     private func remove(_ app: SyncApp) async {
         guard await change({ LibraryEdits.removeApp(app.key, in: &$0, now: $1) }) else { return }
+        await install.forgetRemoved(app.key)
         if nav.drawerApp?.key == app.key { nav.closeDrawer() }
         log.add("Stopped tracking \(app.fullName)", .info)
         toasts.show("Stopped tracking \(app.title)", .info)
@@ -297,7 +315,6 @@ final class AppActions {
         guard !isBusy(app), facts(app).isInstalled else { return }
         let known = install.canOpen(app)
         let go: @MainActor () -> Void = { [self] in Task { if known { await install.uninstall(current(app)) } else { await install.forgetInstall(current(app)) } } }
-        guard prefs.confirmRemove else { go(); return }
         let message = !known ? "ReleaseSync doesn't know where it is, so it won't delete anything. This only marks the app as not installed; you can delete it yourself."
             : app.trackSource ? "This removes only the files ReleaseSync downloaded. Anything else in that folder stays. It stays in your library so you can download it again later."
             : "This moves the app to the Trash. Its settings and data are left alone. It stays in your library so you can reinstall it later."
@@ -328,7 +345,8 @@ final class AppActions {
     func findBetterMatch(_ app: SyncApp) {
         changeRepository(app)
         guard let model = relinking else { return }
-        model.text = app.title
+        let name = AppMatcher.cleanName(app.title)
+        model.text = name.count > 1 ? name : app.title
         Task { await model.search() }
     }
 

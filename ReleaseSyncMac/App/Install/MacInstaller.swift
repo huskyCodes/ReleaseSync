@@ -13,13 +13,16 @@ struct InstallProgress: Sendable, Equatable {
 
 enum InstallError: Error, LocalizedError, Equatable {
     case blocked(String)
+    /// Not now: it can go on by itself later (the app is open, say).
     case skipped(String)
+    /// Nobody was there to decide something; trying the same file again changes nothing.
+    case needsPerson(String)
     case failed(String)
     case cancelled
 
     var errorDescription: String? {
         switch self {
-        case .blocked(let m), .skipped(let m), .failed(let m): return m
+        case .blocked(let m), .skipped(let m), .needsPerson(let m), .failed(let m): return m
         case .cancelled: return "Cancelled."
         }
     }
@@ -188,6 +191,13 @@ final class MacInstaller: @unchecked Sendable {
         defer { try? fm.removeItem(at: job.scratch) }
         do {
             if kind != .pkg && !r.trackSource { _ = try folder(for: job) }      // a place that can't work is said before downloading, not after
+            if r.unattended, !r.trackSource {
+                // what would be skipped at the end is skipped now, so the same file isn't downloaded again at every check
+                if kind == .pkg { throw InstallError.needsPerson(Self.packageNeedsPerson(r)) }
+                if let record = job.record, record.isSource != true, record.hasPlace, !(await processes.running(in: URL(fileURLWithPath: record.bundlePath, isDirectory: true), bundleId: record.bundleId)).isEmpty {
+                    throw InstallError.skipped("\(r.title) is running, so it wasn't updated. It will be updated after you close it.")
+                }
+            }
             progress(InstallProgress(fraction: 0, text: "Starting download…"))
             try await fetch(r.asset, to: file, share: 0.8, progress: progress)
 
@@ -283,7 +293,7 @@ final class MacInstaller: @unchecked Sendable {
         case .ok: return
         case .blocked(let why): throw InstallError.blocked(why)
         case .confirm(let findings):
-            if job.request.unattended { throw InstallError.skipped("Skipped automatic install: " + findings.joined(separator: "; ") + ". Open ReleaseSync and update it yourself to review it.") }
+            if job.request.unattended { throw InstallError.needsPerson("Skipped automatic install: " + findings.joined(separator: "; ") + ". Open ReleaseSync and update it yourself to review it.") }
             job.progress(InstallProgress(fraction: 0.94, text: "Waiting for your answer…"))
             guard await job.ask(.findings(findings, canTrust: a.seriousFindings.isEmpty)) != .no else { throw InstallError.cancelled }
         }
@@ -374,7 +384,7 @@ final class MacInstaller: @unchecked Sendable {
         var agreed = false
         let info = try await runner.run("/usr/bin/hdiutil", ["imageinfo", "-plist", image.path], timeout: 120)
         if info.status == 0, let properties = Self.plist(info.output)?["Properties"] as? [String: Any], (properties["Software License Agreement"] as? Bool) == true {
-            if job.request.unattended { throw InstallError.skipped("\(job.request.title) asks you to accept its license first. Open ReleaseSync and update it yourself to read it.") }
+            if job.request.unattended { throw InstallError.needsPerson("\(job.request.title) asks you to accept its license first. Open ReleaseSync and update it yourself to read it.") }
             let resources = try await runner.run("/usr/bin/hdiutil", ["udifderez", "-xml", image.path], timeout: 120)
             guard let text = Self.license(in: resources.output) else {
                 throw InstallError.failed("This disk image has a license to accept, and ReleaseSync can't show it to you. Use Download only, then open the file yourself to read it.")

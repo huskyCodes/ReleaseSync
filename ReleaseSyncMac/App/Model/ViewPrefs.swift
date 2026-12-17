@@ -210,7 +210,56 @@ final class ViewPrefs {
     func resetPreferences() {
         let keep = ["SyncMode", "SyncFolder", "SyncGistId", "DeviceName", "DeviceId", "BackupFolder", "LanPairs", "FindMyDevices", "UpdatesTold", "GitHubLogin", "SelfUpdateTold", "LastCheck", "LastBackup", "ScanLinks", "ScanDismissed"]
         for key in defaults.dictionaryRepresentation().keys where !keep.contains(key) && !key.hasPrefix("Apple") && !key.hasPrefix("NS") { defaults.removeObject(forKey: key) }
-        let fresh = ViewPrefs(defaults: defaults)
+        adopt(ViewPrefs(defaults: defaults))
+    }
+
+    /// The preferences that go into backups and safety copies. Left out: what belongs to this one Mac (its name, its devices, what it was told), the sync
+    /// setup, and the security checks, so that a file can never turn those off.
+    nonisolated static let backedUp = ["ViewMode", "SortMode", "GroupItems", "AutoGroups", "FoldedSections", "TryViewMode", "TrySort", "TryGroup", "Theme", "DiscoverMode", "DiscoverCategory",
+        "DiscoverCompareWeek", "DiscoverMacOnly", "DiscoverLight", "DiscoverIntroSeen", "StarsUser", "CheckEveryMinutes", "NotifyOfUpdates", "ScanFolders", "ScanHideUnlikely", "ScanLinks", "ScanDismissed",
+        "ShowMenuBar", "KeepRunning", "StartInBackground", "StartPage", "ConfirmRemove", "CheckOnStart", "InstallUpdatesAutomatically", "DefaultPrereleases", "CheckSelf", "ParallelChecks", "InstallAfterAdding",
+        "PreferredArch", "BackupsKept", "InstallFolder", "DownloadFolder", "KeepDownloads", "SafetyHints", "AccentHex", "Density", "InterfaceScale", "ReduceMotion", "SidebarCollapsed",
+        "BackupFolder", "BackupEveryHours", "BackupKeep", "KeepSafetyCopies"]
+
+    /// The saved ones among them. (Asked for from any thread.)
+    nonisolated static func forBackup(_ defaults: UserDefaults) -> [JSONMember] {
+        func json(_ v: Any) -> JSONValue? {
+            switch v {
+            case let n as NSNumber: return CFGetTypeID(n) == CFBooleanGetTypeID() ? .bool(n.boolValue) : .number(n.stringValue)
+            case let s as String: return .string(s)
+            case let a as [Any]: return .array(a.compactMap(json))
+            case let d as [String: Any]: return .object(d.keys.sorted().compactMap { k in json(d[k]!).map { JSONMember(k, $0) } })
+            default: return nil
+            }
+        }
+        return backedUp.compactMap { key in defaults.object(forKey: key).flatMap(json).map { JSONMember(key, $0) } }
+    }
+
+    /// Takes over the preferences from a backup. Anything else in it is ignored, and so is a folder this Mac doesn't have.
+    func restore(_ settings: [JSONMember]) {
+        func plain(_ v: JSONValue) -> Any? {
+            switch v {
+            case .null: return nil
+            case .bool(let b): return b
+            case .number(let n): return Int(n) ?? Double(n)
+            case .string(let s): return s
+            case .array(let a): return a.compactMap(plain)
+            case .object(let m): return Dictionary(m.compactMap { e in plain(e.value).map { (e.key, $0) } }, uniquingKeysWith: { $1 })
+            }
+        }
+        for m in settings where Self.backedUp.contains(m.key) {
+            guard let value = plain(m.value) else { continue }
+            if ["InstallFolder", "DownloadFolder", "BackupFolder"].contains(m.key), let path = value as? String, !path.isEmpty {
+                var isFolder: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue else { continue }
+            }
+            defaults.set(value, forKey: m.key)
+        }
+        adopt(ViewPrefs(defaults: defaults))
+    }
+
+    /// Shows what was just read from the saved preferences.
+    private func adopt(_ fresh: ViewPrefs) {
         loading = true
         viewMode = fresh.viewMode; sort = fresh.sort; groupItems = fresh.groupItems; autoGroups = fresh.autoGroups; foldedSections = fresh.foldedSections; tryViewMode = fresh.tryViewMode; trySort = fresh.trySort
         tryGroup = fresh.tryGroup; appearance = fresh.appearance; discoverMode = fresh.discoverMode; discoverCategory = fresh.discoverCategory
@@ -223,7 +272,7 @@ final class ViewPrefs {
         safetyHints = fresh.safetyHints; reduceMotion = fresh.reduceMotion; backupEveryHours = fresh.backupEveryHours; backupKeep = fresh.backupKeep
         accentHex = fresh.accentHex; density = fresh.density; interfaceScale = fresh.interfaceScale; sidebarCollapsed = fresh.sidebarCollapsed
         startPage = fresh.startPage; startInBackground = fresh.startInBackground; checkSelf = fresh.checkSelf; keepSafetyCopies = fresh.keepSafetyCopies
-        scanFolders = fresh.scanFolders; scanHideUnlikely = fresh.scanHideUnlikely
+        scanFolders = fresh.scanFolders; scanHideUnlikely = fresh.scanHideUnlikely; scanLinks = fresh.scanLinks; scanDismissed = fresh.scanDismissed; backupFolder = fresh.backupFolder
         loading = false
     }
 

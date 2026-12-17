@@ -327,6 +327,8 @@ final class InstallModelTests: XCTestCase {
     func testTheWordsOfTheQuestions() {
         let unsigned = InstallQuestionWords(.findings(["it isn't signed"], canTrust: true), app: "Tool"), flagged = InstallQuestionWords(.findings(["flagged"], canTrust: false), app: "Tool")
         XCTAssertEqual(unsigned.more, "Install and don't ask again for this app"); XCTAssertNil(flagged.more); XCTAssertTrue(flagged.careful); XCTAssertNil(InstallQuestionWords(.quitApp("Tool", canReopen: false), app: "Tool").more)
+        let open = InstallQuestionWords(.quitApp("Tool", canReopen: true), app: "Tool")
+        XCTAssertEqual(open.okAnswer, .yesAndMore, "opening it again is the main button"); XCTAssertEqual(open.moreAnswer, .yes); XCTAssertEqual(unsigned.okAnswer, .yes); XCTAssertEqual(unsigned.moreAnswer, .yesAndMore)
         XCTAssertEqual(InstallQuestionWords(.package([]), app: "Tool").ok, "Open the installer"); XCTAssertEqual(InstallQuestionWords(.license("Be kind"), app: "Tool").ok, "Agree")
     }
 }

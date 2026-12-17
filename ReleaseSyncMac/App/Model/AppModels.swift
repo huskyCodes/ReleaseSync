@@ -88,6 +88,8 @@ struct AppModels {
             return listed.isEmpty && tag == info?.latestTag ? info?.assets ?? [] : listed
         }
         library.store.automaticCopies = { [defaults = prefs.defaults] in defaults.object(forKey: "KeepSafetyCopies") as? Bool ?? true }     // (asked for from any thread)
+        library.store.settings = { [defaults = prefs.defaults] in ViewPrefs.forBackup(defaults) }
+        library.foundGist = { prefs.syncGistId = $0 }
         add.installAfterAdding = { prefs.installAfterAdding }
         add.newAppsIncludePrereleases = { prefs.defaultPrereleases }
         wireDiscovery()

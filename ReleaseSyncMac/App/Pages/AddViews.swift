@@ -26,7 +26,7 @@ struct AddSheet: View {
             case .loading(let text):
                 HStack(spacing: 12) { ProgressView().controlSize(.small); Text(text).font(.dim).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true) }.padding(.vertical, 30)
             case .failed(let text):
-                LookupProblem(text: text, limit: add.limitReached, hasToken: discover.hasToken) { Task { await add.retry() } }
+                LookupProblem(text: text, limit: add.limitReached) { Task { await add.retry() } }
                 if add.canAddAnyway { Text("You can also add it without looking it up. Its details fill in at the next check.").font(.dim).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true) }
             case .preview(let p):
                 project(p)

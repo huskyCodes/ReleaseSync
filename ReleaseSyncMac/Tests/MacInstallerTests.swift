@@ -25,7 +25,7 @@ final class MacInstallerTests: InstallerTestCase {
     func testNobodyThereMeansAnythingNeedingAnAnswerIsSkippedAndTrustedAppsSkipTheQuestion() async throws {
         let z = try await zip(makeApp())
         do { _ = try await installer().install(request(z, trust: false, unattended: true), progress: { _ in }) { _ in XCTFail("nobody to ask"); return .yes }; XCTFail() }
-        catch InstallError.skipped {}
+        catch InstallError.needsPerson {}
         XCTAssertNil(version())
         _ = try await installer().install(request(z), progress: { _ in }) { _ in XCTFail("the person said not to ask again for this app"); return .no }
         XCTAssertEqual(version(), "1.0")
@@ -62,7 +62,7 @@ final class MacInstallerTests: InstallerTestCase {
         do { _ = try await m.install(r, progress: { _ in }) { q in if case .findings(let f, canTrust: false) = q { asked.add(f) }; return .no }; XCTFail() } catch InstallError.cancelled {}
         XCTAssertEqual(asked.all.first?.count, 2); XCTAssertTrue(asked.all.first?.joined().contains("3 of 70") == true)
         let alone = request(z, unattended: true)
-        guard case .skipped = await stopped({ try await install(m, alone) }) else { return XCTFail() }
+        guard case .needsPerson = await stopped({ try await install(m, alone) }) else { return XCTFail() }
     }
 
     func testAnUpdateKeepsTheOldVersionAside() async throws {
@@ -190,7 +190,7 @@ final class MacInstallerTests: InstallerTestCase {
         do { _ = try await m.install(r, progress: { _ in }) { q in if case .license(let t) = q { shown.add([t]) }; return .no }; XCTFail() } catch InstallError.cancelled {}
         XCTAssertEqual(shown.all, [["Be kind.\nShare it."]]); XCTAssertNil(version())
         let alone = request(dmg, unattended: true)
-        guard case .skipped = await stopped({ try await install(m, alone) }) else { return XCTFail() }
+        guard case .needsPerson = await stopped({ try await install(m, alone) }) else { return XCTFail() }
         try await install(m, r); XCTAssertEqual(version(), "1.0"); assertTidy()
     }
 

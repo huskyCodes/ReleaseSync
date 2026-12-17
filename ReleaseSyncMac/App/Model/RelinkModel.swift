@@ -12,6 +12,11 @@ final class RelinkModel: Identifiable {
     var text = ""
     private(set) var stage = Stage.asking
     private(set) var problem: String?
+    /// There are more results than the ones on screen.
+    private(set) var canLoadMore = false
+    private(set) var isLoadingMore = false
+    @ObservationIgnored private var words = ""
+    @ObservationIgnored private var page = 1
     private let library: LibraryModel
     /// Makes the switch; returns a problem in plain words, or nil.
     private let apply: (RepoInfo) async -> String?
@@ -33,10 +38,26 @@ final class RelinkModel: Identifiable {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty, !isWorking else { return }
         await run("Searching GitHub for “\(words)”…") { [self] in
-            let found = try await library.sourceClient.search(words + " archived:false", sort: "stars", perPage: 10)
-            if found.isEmpty { throw SourceError("Nothing matched “\(words)”. Try other words, or paste the project's address.") }
-            return .results(found)
+            let found = try await library.sourceClient.searchPage(words, page: 1)
+            if found.items.isEmpty { throw SourceError("Nothing matched “\(words)”. Try other words, or paste the project's address.") }
+            self.words = words; page = 1; canLoadMore = found.items.count < found.total
+            return .results(found.items)
         }
+    }
+
+    func loadMore() async {
+        guard case .results(let shown) = stage, canLoadMore, !isLoadingMore else { return }
+        isLoadingMore = true; problem = nil
+        defer { isLoadingMore = false }
+        do {
+            let next = try await library.sourceClient.searchPage(words, page: page + 1)
+            guard case .results(let now) = stage, now == shown else { return }
+            page += 1
+            let known = Set(shown.map(\.fullName))
+            stage = .results(shown + next.items.filter { !known.contains($0.fullName) })
+            canLoadMore = !next.items.isEmpty && page * 24 < min(next.total, 240)
+        } catch { problem = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
+        await library.meter.update(from: library.sourceClient)
     }
 
     func choose(_ repo: RepoInfo) { problem = nil; stage = .found(repo) }

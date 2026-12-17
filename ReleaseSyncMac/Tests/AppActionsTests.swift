@@ -89,6 +89,23 @@ final class AppActionsTests: XCTestCase {
         XCTAssertNil(m.nav.drawerApp)
     }
 
+    func testGoingBackToAnOlderVersionIsAskedFirst() async throws {
+        let m = await rig(installed: "v2.0")
+        await m.actions.check(tool(m))
+        m.actions.askInstall(tool(m), tag: "v2.0", asset: nil)
+        XCTAssertNil(m.actions.prompt, "the same version again isn't going back")
+        m.actions.askInstall(tool(m), tag: "v1.0", asset: nil)
+        XCTAssertEqual(m.actions.prompt?.title, "Go back to v1.0?"); XCTAssertEqual(m.actions.prompt?.ok, "Install the older version")
+    }
+
+    func testAnAppThatLeavesTheLibraryIsNotRememberedAsInstalled() async {
+        let m = await rig()
+        m.prefs.confirmRemove = false
+        m.actions.askRemove(tool(m))
+        await until { m.library.apps.isEmpty && m.install.records.isEmpty }
+        XCTAssertTrue(m.library.apps.isEmpty); XCTAssertTrue(m.install.records.isEmpty, "or it couldn't be added again")
+    }
+
     func testUninstallIsHonestWhenTheAppIsGone() async throws {
         let m = await rig()
         m.actions.askUninstall(tool(m))
@@ -96,6 +113,9 @@ final class AppActionsTests: XCTestCase {
         let none = await rig(installed: nil)
         none.actions.askUninstall(tool(none))
         XCTAssertNil(none.actions.prompt)
+        m.actions.prompt = nil; m.prefs.confirmRemove = false
+        m.actions.askUninstall(tool(m))
+        XCTAssertNotNil(m.actions.prompt, "this is always asked")
     }
 
     // MARK: versions

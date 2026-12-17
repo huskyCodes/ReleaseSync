@@ -12,6 +12,8 @@ struct InstallQuestionWords {
     var ok: String
     /// The "yes, and…" answer, when there is one.
     var more: String?
+    /// What the main button answers, and what the one below it does.
+    var okAnswer = InstallAnswer.yes, moreAnswer = InstallAnswer.yesAndMore
     /// Something that shouldn't be agreed to by pressing Return without reading.
     var careful = false
 
@@ -23,8 +25,9 @@ struct InstallQuestionWords {
             more = canTrust ? "Install and don't ask again for this app" : nil
         case .quitApp(let name, let canReopen):
             title = "\(name) is open"; ok = "Quit it and go on"
+            if canReopen { ok = "Quit it, and open it again after"; okAnswer = .yesAndMore; moreAnswer = .yes }
             message = "ReleaseSync has to close \(name) first. It is asked to quit the normal way, so it can still ask you about unsaved work."
-            more = canReopen ? "Quit it, and open it again afterwards" : nil
+            more = canReopen ? "Quit it and leave it closed" : nil
         case .license(let text):
             title = "The license of \(app)"; license = text; ok = "Agree"; message = "\(app) comes with a license you have to agree to before it can be installed."
         case .package(let list):
@@ -67,7 +70,7 @@ struct InstallQuestionDialog: View {
             if let more = words.more {
                 VStack(alignment: .trailing, spacing: 8) {
                     main
-                    Button(more) { answer(.yesAndMore) }.buttonStyle(LinkStyle())
+                    Button(more) { answer(words.moreAnswer) }.buttonStyle(LinkStyle())
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 24)
             } else { main.padding(.top, 24) }
@@ -81,8 +84,8 @@ struct InstallQuestionDialog: View {
         HStack(spacing: 10) {
             Spacer()
             Button("Cancel") { answer(.no) }.buttonStyle(SoftButtonStyle()).keyboardShortcut(.cancelAction)
-            if words.careful { Button(words.ok) { answer(.yes) }.buttonStyle(OutlineButtonStyle()) }
-            else { Button(words.ok) { answer(.yes) }.buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction) }
+            if words.careful { Button(words.ok) { answer(words.okAnswer) }.buttonStyle(OutlineButtonStyle()) }
+            else { Button(words.ok) { answer(words.okAnswer) }.buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction) }
         }
     }
 }

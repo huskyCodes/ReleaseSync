@@ -82,8 +82,8 @@ struct HintsList: View {
 struct LookupProblem: View {
     let text: String
     let limit: Bool
-    let hasToken: Bool
     let retry: () -> Void
+    @Environment(DiscoverModel.self) private var discover
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 12) {
@@ -91,11 +91,12 @@ struct LookupProblem: View {
                 Text(text).font(.system(size: 13)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 10) {
-                if limit && !hasToken { TokenButtons() }
+                if limit && !discover.hasToken { TokenButtons() }
                 Button("Try again", action: retry).buttonStyle(OutlineButtonStyle())
             }
         }
         .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(Theme.warnSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .task { await discover.refreshToken() }
     }
 }
 
@@ -112,7 +113,7 @@ struct RepoDetailsView: View {
             switch details.stage {
             case .closed: EmptyView()
             case .loading(let text): HStack(spacing: 12) { ProgressView().controlSize(.small); Text(text).font(.dim).foregroundStyle(Theme.dim) }.padding(.vertical, 30)
-            case .failed(let text): LookupProblem(text: text, limit: details.limitReached, hasToken: discover.hasToken) { Task { await details.retry() } }
+            case .failed(let text): LookupProblem(text: text, limit: details.limitReached) { Task { await details.retry() } }
             case .shown(let d): shown(d)
             }
         } footer: { footer }
