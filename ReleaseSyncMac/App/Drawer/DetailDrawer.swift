@@ -59,8 +59,8 @@ struct DetailDrawer: View {
                 }
                 if actions.showDetails != nil || (actions.showDeveloper != nil && app.source == "github") {
                     HStack(spacing: 16) {
-                        if let show = actions.showDeveloper, app.source == "github" { Button { show(app) } label: { Label("More from this developer", systemImage: "person") }.buttonStyle(LinkStyle()) }
-                        if let show = actions.showDetails { Button { show(app) } label: { Label("Details", systemImage: "info.circle") }.buttonStyle(LinkStyle()) }
+                        if let show = actions.showDeveloper, app.source == "github" { Button { show(app) } label: { Text("More from this developer").fixedSize() }.buttonStyle(LinkStyle()) }
+                        if let show = actions.showDetails { Button { show(app) } label: { Text("Details").fixedSize() }.buttonStyle(LinkStyle()) }
                     }
                     .padding(.top, 3)
                 }
