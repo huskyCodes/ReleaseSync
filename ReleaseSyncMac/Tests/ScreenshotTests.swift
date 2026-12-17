@@ -105,6 +105,11 @@ final class ScreenshotTests: XCTestCase {
         }),
         ("part-prompt-remove", NSSize(width: 440, height: 260), { m in m.actions.askRemove(m.library.apps.first { $0.repo == "pixel-player" }!); return AnyView(PromptDialog(prompt: m.actions.prompt!, close: {})) }),
         ("part-prompt-group", NSSize(width: 440, height: 260), { m in m.actions.askNewGroup(); return AnyView(PromptDialog(prompt: m.actions.prompt!, close: {})) }),
+        ("part-ask-unsigned", NSSize(width: 460, height: 360), { _ in question(.findings(["it isn't signed by a developer", "the project publishes no checksum to compare against"], canTrust: true)) }),
+        ("part-ask-flagged", NSSize(width: 460, height: 340), { $0.prefs.appearance = .light; return question(.findings(["3 of 70 antivirus engines on VirusTotal flag this file", "it isn't signed by the same developer as the copy on this Mac"], canTrust: false)) }),
+        ("part-ask-quit", NSSize(width: 460, height: 240), { _ in question(.quitApp("Pixel Player", canReopen: true)) }),
+        ("part-ask-package", NSSize(width: 460, height: 400), { _ in question(.package(["the package isn't signed by a developer"])) }),
+        ("part-ask-license", NSSize(width: 560, height: 500), { _ in question(.license(String(repeating: "This is a made-up license. You may use, share and enjoy this example as you like.\n\n", count: 12))) }),
         ("part-relink", NSSize(width: 520, height: 420), { m in
             m.actions.changeRepository(m.library.apps[0])
             var found = RepoInfo(); found.name = "pixel-player"; found.ownerLogin = "demo-labs"; found.fullName = "demo-labs/pixel-player"; found.stars = 8400; found.description = "A small, fast media player for video and audio, in its new home."
@@ -118,6 +123,8 @@ final class ScreenshotTests: XCTestCase {
         m.add.show(demo: AddModel.Preview(info: p.info, releases: p.releases), hints: ProjectHint.about(p.info, latest: p.releases[1], owner: org), copy: copy)
         return AnyView(AddSheet(maxHeight: tall ? 2000 : 520).frame(maxHeight: .infinity, alignment: .top).background(Theme.surface))
     }
+
+    private static func question(_ kind: InstallQuestion) -> AnyView { AnyView(InstallQuestionDialog(words: InstallQuestionWords(kind, app: "Pixel Player")) { _ in }) }
 
     private static func drawer(_ repo: String, _ m: AppModels) -> AnyView {
         AnyView(DetailDrawer(app: m.library.apps.first { $0.repo == repo }!, close: {}).background(Theme.surface))

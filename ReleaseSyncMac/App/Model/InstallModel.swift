@@ -243,9 +243,9 @@ final class InstallModel {
         return summary
     }
 
-    /// Downloads a file without installing it and shows it in Finder.
-    func downloadOnly(_ app: SyncApp, tag: String, asset: AssetInfo) async {
-        let request = MacInstaller.Request(key: app.key, source: app.source, owner: app.owner, repo: app.repo, displayName: app.displayName, tag: tag, asset: asset, siblings: releaseFiles(app.key, tag))
+    /// Downloads a file without installing it and shows it in Finder. `files` are all files of that version, when the library doesn't have them.
+    func downloadOnly(_ app: SyncApp, tag: String, asset: AssetInfo, files: [AssetInfo]? = nil) async {
+        let request = MacInstaller.Request(key: app.key, source: app.source, owner: app.owner, repo: app.repo, displayName: app.displayName, tag: tag, asset: asset, siblings: files ?? releaseFiles(app.key, tag))
         _ = await run(app, "Starting…") { [self] progress, _ in
             let saved = try await installer.download(request, progress: progress), name = saved.file.lastPathComponent
             report("Saved \(name) to \(saved.file.deletingLastPathComponent().lastPathComponent)" + (saved.verified == true ? "  ·  verified" : ""), .success, toast: true)
