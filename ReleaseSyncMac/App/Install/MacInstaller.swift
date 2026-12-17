@@ -135,7 +135,7 @@ final class MacInstaller: @unchecked Sendable {
     /// How long an app gets to quit when asked.
     var quitPatience: TimeInterval = 10
     /// The free space where a folder is, or nil when that isn't known.
-    var freeSpace: @Sendable (URL) -> Int64? = MacInstaller.freeSpace(at:)
+    var freeSpace: @Sendable (URL) -> Int64? = { MacInstaller.freeSpace(at: $0) }
 
     private let activeLock = NSLock()
     private var active: Set<String> = []
