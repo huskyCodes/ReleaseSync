@@ -51,7 +51,7 @@ ReleaseSync is young and made by one person with an AI assistant. It's been used
 
 | Feature | State |
 |---|---|
-| Mac app | In development. Shows your library and Discover; installing isn't done. |
+| Mac app | In development. Finds, installs, updates and removes apps; no ready-made download yet, see [ReleaseSyncMac](ReleaseSyncMac/README.md). |
 | See your other devices on your home network | Design agreed, code just started. Green lights for devices that are on, and what's installed on each. It only ever views: one device can't install or change anything on another. It needs a review by a cryptography expert before release. |
 
 **Planned**

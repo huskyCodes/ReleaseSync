@@ -2,16 +2,17 @@
 
 A native SwiftUI app that looks and feels like [ReleaseSync on Windows](../README.md): the same sidebar (Library, Updates, Discover, Try later, Scan, Import & Export, Activity, Settings), the same cards, colours, grid and list views, groups, filters and details drawer, in a real Mac window with the system's sidebar, toolbar, Liquid Glass materials, SF Symbols and Mac shortcuts. The colours, sizes and wording come from the Windows app's theme files.
 
-**What works today.**
-- **Your library.** Shows your apps (groups, automatic groups by type, favorites, hidden apps, notes, tags), your Try later list and the devices that sync, from the private GitHub Gist you sync with. Looks up each project's latest release (version, date, notes, downloads, which file suits this Mac, or "No Mac build").
-- **Install, update, uninstall.** Downloads over https, checks the SHA-256 against what the project published, reads what `codesign` and Gatekeeper say, and asks before anything unsigned (a checksum mismatch or a broken signature always stops). Installs from a disk image or zip (a package is opened in the macOS installer), keeps the version it replaces so it can be put back, never replaces an app that is open without asking, marks the app as downloaded so macOS asks once on first launch, and moves uninstalled apps to the Trash. You can also reinstall, or install any version, which is how you roll back.
-- **Updates.** The Updates page lists what has a newer version, and Update all does them. Checks run on a schedule while the app is open (Settings), tell you once about each new version, and update the apps you set to update themselves.
-- **Add apps.** The top bar takes a link, owner/repo or search words; Discover and Try later have Add buttons. Import & Export reads ReleaseSync backups from Windows, Obtainium exports, links and owner/repo lines, and writes a backup or link list.
-- **Scan Mac.** Finds the apps you already have in your Applications folders, matches them to your library (by name, or by the update address the app itself uses), and keeps them up to date.
-- **Changing your library** (favorites, hidden, groups, notes, options, adding and removing) is saved to your Gist, but only after you allow it once. It is off until then, and the app asks the first time you try.
-- **Find my devices on this network** is designed (see [docs/LAN-PRESENCE.md](../docs/LAN-PRESENCE.md)); the screens exist but nothing listens or announces yet.
+**What works today.** The app works on its own: there is nothing to set up, and no account or token is needed.
+- **Your library** is a file on this Mac, with groups (also automatic ones by type), favorites, hidden apps, notes and tags. Each project's latest release is looked up: version, date, notes, and which file suits this Mac.
+- **Add apps** with a link, owner/repo or search words in the top bar, from Discover, from Try later, or from a list. GitHub, GitLab, Codeberg and self-hosted Gitea or Forgejo sites work. A copy you already have is recognised, so it isn't installed twice.
+- **Scan Mac** finds the apps you already have and links the ones it is sure of (well-known apps, the address an app updates itself from, and Homebrew's data if it is on the Mac). The rest can be searched for, and nothing uncertain is added by itself.
+- **Install, update, roll back, uninstall.** Disk images, zip and tar files are unpacked and checked by ReleaseSync; installer packages are handed to the macOS Installer. You can install any version, reinstall, move an app, or follow a project's source code instead of its releases. The version that is replaced is kept, so it can be put back. Uninstalled apps go to the Trash.
+- **Checks before anything is installed:** SHA-256 against what the project published, code signature, notarization, whether the developer is the same as for the copy you have, GitHub's build records, and VirusTotal if you add a key. A checksum mismatch or a broken signature always stops; anything unsigned asks first.
+- **Updates** are checked on a schedule, with a notification, a menu bar icon, and automatic updating for the apps you choose. ReleaseSync also tells you when there is a newer ReleaseSync.
+- **Backups** of your library on a schedule, and import of ReleaseSync backups from Windows, Obtainium exports and link lists.
+- **Syncing** with your other devices through a private GitHub Gist or a folder is optional, and off until you turn it on.
 
-Not done yet: VirusTotal lookup, backups of your library, the Releases picker's notes view, and the Mac app updating itself.
+Not done yet: **Find my devices on this network** is designed (see [docs/LAN-PRESENCE.md](../docs/LAN-PRESENCE.md)); the screens exist but nothing listens or announces yet. There is no notarized download yet either, so for now you build it yourself.
 
 **GitHub requests.** Everything is built to use as few as it can: checks are conditional (an unchanged project answers "not modified" and costs nothing), run a few at a time, pause before the hourly allowance is gone, and a counter in the sidebar and on Discover shows what is left. Discover has a Light mode that asks for about a third as much; in Full mode it quietly prepares the other tabs when a token is saved and plenty of allowance is left. What the app learns about your apps' releases is kept in a file encrypted with a key held in your Keychain, because it would otherwise show which projects you follow even if your library is locked.
 
@@ -29,7 +30,7 @@ open ReleaseSync.xcodeproj
 
 Run the `ReleaseSync` scheme, or from a terminal: `xcodebuild -scheme ReleaseSync -destination 'platform=macOS' test`. One test downloads and installs a real open-source app into a temporary folder; it only runs when asked: `TEST_RUNNER_RELEASESYNC_LIVE_TEST=1 xcodebuild … test -only-testing:ReleaseSyncTests/LiveInstallTests`.
 
-To look around without an account, run a Debug build with the argument `--demo`: it shows a made-up library and fetches nothing and never touches the Keychain. Other Debug-only arguments: `--page library|tryLater|settings|updates|…`, `--status needsToken|needsPassphrase|wrongPassphrase|noLibrary|failed`, `--drawer` (open the first app), and `--snapshot <folder> --name <file> --appearance dark|light`, which saves a picture of the app's own window and quits (this is how the layout is checked without screen-recording access). None of this is in a Release build.
+To look around without an account, run a Debug build with the argument `--demo`: it shows a made-up library and fetches nothing and never touches the Keychain. Other Debug-only arguments: `--page library|tryLater|settings|updates|…`, `--drawer` (open the first app), and `--snapshot <folder> --name <file> --appearance dark|light`, which saves a picture of the app's own window and quits (this is how the layout is checked without screen-recording access). None of this is in a Release build.
 
 ## Signing
 
@@ -37,12 +38,7 @@ By default the app is signed "ad hoc", for your own Mac only, so you don't need 
 
 ## Making a real app, and releasing it
 
-**For your own Mac.** Build the Release configuration and copy it to Applications, so you can launch it like any other app without Xcode:
-
-```
-xcodebuild -project ReleaseSync.xcodeproj -scheme ReleaseSync -configuration Release -destination 'generic/platform=macOS' build
-ditto "$(xcodebuild -project ReleaseSync.xcodeproj -scheme ReleaseSync -configuration Release -showBuildSettings | awk -F' = ' '/ BUILT_PRODUCTS_DIR/{print $2}')/ReleaseSync.app" /Applications/ReleaseSync.app
-```
+**For your own Mac.** `scripts/install.sh` builds the app, puts it in Applications (replacing the copy there) and removes the build files, so there is only ever one ReleaseSync on the Mac. Close ReleaseSync first.
 
 **For everyone else.** `scripts/release.sh` builds it, signs it with a Developer ID, puts it in a disk image, has Apple notarize it and staples the ticket, so it opens on any Mac with no warning. It needs, once:
 
@@ -53,7 +49,7 @@ Then: `DEVELOPER_ID="Developer ID Application: Your Name (YOURTEAMID)" NOTARY_PR
 
 ## Your token and passphrase
 
-Add your GitHub token (with the "gist" permission) and, if you locked your library, your sync passphrase in **Settings** (⌘,). They are stored in your Mac's login Keychain under the same names the Windows app uses (`ReleaseSync/GitHubToken`, `ReleaseSync/SyncPassphrase`, `ReleaseSync/VirusTotalKey`) and nowhere else: not in files, logs, backups or preferences. The token is sent only to `api.github.com`. The app collects nothing and has no accounts or analytics.
+None of these are needed. A GitHub token raises the number of requests you may make each hour, and syncing through a Gist needs one with the "gist" permission; a sync passphrase locks the synced library. You add them in **Settings** (⌘,). They are stored in your Mac's login Keychain under the same names the Windows app uses (`ReleaseSync/GitHubToken`, `ReleaseSync/SyncPassphrase`, `ReleaseSync/VirusTotalKey`) and nowhere else: not in files, logs, backups or preferences. The token is sent only to `api.github.com`. The app collects nothing and has no accounts or analytics.
 
 A copy signed ad hoc is a different "app" to the Keychain each time it is rebuilt, so macOS may ask once whether to allow access. A properly signed copy doesn't.
 
@@ -62,4 +58,4 @@ A copy signed ad hoc is a different "app" to the Keychain each time it is rebuil
 - **Hardened runtime: on**, with no exceptions.
 - **App Sandbox: off.** Installing apps means writing to `/Applications` and running macOS's own tools (`hdiutil`, `ditto`, `codesign`, `spctl`), which the sandbox doesn't allow. Those tools are started with an exact list of arguments, never through a shell. The app is meant to be shared as a notarized download from GitHub, not through the App Store.
 - **Entitlements: none** in a Release build. (Debug builds carry Xcode's `get-task-allow` so they can be debugged.)
-- Keychain access never happens on the main thread, so the app stays responsive while macOS asks for permission. Preferences such as grid or list, sorting and light or dark are ordinary app preferences; no secrets and no library data are kept there. The library is not cached on disk: it is fetched when the app opens or you press ⌘R. A cache would keep an unlocked copy of a library that you may have locked with a passphrase.
+- Keychain access never happens on the main thread, so the app stays responsive while macOS asks for permission. Preferences such as grid or list, sorting and light or dark are ordinary app preferences; no secrets and no library data are kept there. The library is in `~/Library/Application Support/ReleaseSync`.

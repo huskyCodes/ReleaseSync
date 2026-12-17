@@ -12,7 +12,7 @@ if pgrep -fq "^$TARGET/Contents/MacOS/"; then echo "ReleaseSync is open. Quit it
 
 xcodegen generate >/dev/null
 xcodebuild -project ReleaseSync.xcodeproj -scheme ReleaseSync -configuration Release -destination 'platform=macOS' \
-  -derivedDataPath "$BUILD" COMPILER_INDEX_STORE_ENABLE=NO build | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+  -derivedDataPath "$BUILD" COMPILER_INDEX_STORE_ENABLE=NO build 2>&1 | grep -E "[0-9]: error:|BUILD (SUCCEEDED|FAILED)" || true
 APP="$BUILD/Build/Products/Release/ReleaseSync.app"
 codesign --verify --deep --strict "$APP"
 
