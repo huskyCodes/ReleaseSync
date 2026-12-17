@@ -2,73 +2,230 @@ import AppKit
 import ReleaseSyncKit
 import SwiftUI
 
-/// Settings, Data: syncing with other devices, backups, safety copies, sharing a list, and housekeeping.
+/// Settings, Data: backups, safety copies, syncing with other devices, sharing a list, and housekeeping (in the Windows order).
 struct DataSettings: View {
+    @Environment(LanModel.self) private var lan
+
     var body: some View {
-        SyncSettingsCard()
         BackupsCard()
         SafetyCopiesCard()
+        DevicesCard()
+        if lan.isAvailable { SettingsCard { FindDevicesSection() } }
         MaintenanceCard()
-        SettingsCard { FindDevicesSection() }
+        AboutCard()
     }
 }
 
-// MARK: syncing
+// MARK: backups
 
-private struct SyncSettingsCard: View {
+private struct BackupsCard: View {
     @Environment(LibraryModel.self) private var model
     @Environment(ViewPrefs.self) private var prefs
     @Environment(Toasts.self) private var toasts
-    @State private var name = ""
+    @Environment(ActivityLog.self) private var log
+    @Environment(AddModel.self) private var add
+    @State private var askRestore: SyncDoc?
+    @State private var working = false
 
     var body: some View {
         @Bindable var prefs = prefs
-        SettingsCard {
-            Text("Sync across your devices").font(.h2).foregroundStyle(Theme.text)
-            Text("Optional. ReleaseSync works fine on its own: your library lives on this Mac. Turn this on only if you also use ReleaseSync on another device and want your apps, groups, favorites, notes and Try later list kept the same on all of them. What's installed stays per device.")
-                .font(.dim).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
-            SettingRow(title: "Sync with", detail: "A private GitHub Gist in your own account, or a folder that iCloud Drive, Dropbox or another sync app shares between your devices.") {
-                Picker("", selection: Binding(get: { prefs.syncMode }, set: { prefs.syncMode = $0; Task { await model.sync() } })) {
+        SettingsRows {
+            SettingsHeading(title: "Scheduled backups to a folder you choose", text: "A copy of your library kept somewhere other than this Mac (a NAS, an iCloud Drive or Dropbox folder, or an external drive), so a dead disk or a new Mac never costs you your setup. Your GitHub token and VirusTotal key are never included; they stay in your Keychain.")
+            SettingRow(title: "Back up automatically", detail: "How often ReleaseSync saves a backup while it's running. If the location is offline, it tries again later.") {
+                Picker("Back up automatically", selection: $prefs.backupEveryHours) { ForEach(ViewPrefs.backupIntervals, id: \.hours) { Text($0.name).tag($0.hours) } }.labelsHidden().frame(width: 160)
+            }
+            SettingsDivider()
+            FolderRow(title: "Where to save backups", detail: "Pick any folder you can write to. ReleaseSync adds files named ReleaseSync-library-… and never touches anything else in it.", path: $prefs.backupFolder, defaultName: "No folder chosen")
+            SettingsDivider()
+            SettingRow(title: "How many to keep", detail: "Older backups beyond this are deleted automatically, so the folder doesn't grow forever.") {
+                Picker("How many to keep", selection: $prefs.backupKeep) { ForEach(ViewPrefs.backupKeeps, id: \.count) { Text($0.name).tag($0.count) } }.labelsHidden().frame(width: 140)
+            }
+            SettingsDivider()
+            SettingRow(title: "Back up now, or restore from a file", detail: "“Restore from a backup file…” brings back a backup made earlier, including on a new Mac. What you have now is saved first.") {
+                HStack(spacing: 8) {
+                    Button("Back up now") { Task { await backUp() } }.buttonStyle(PrimaryButtonStyle()).disabled(prefs.backupFolder.isEmpty || working)
+                    Button("Restore from a backup file…") { chooseBackup() }.buttonStyle(SoftButtonStyle())
+                }.fixedSize()
+            }
+            Text(Self.summary(prefs)).font(.dim).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true).padding(.bottom, 12)
+        }
+        .confirmationDialog("Restore this backup?", isPresented: Binding(get: { askRestore != nil }, set: { if !$0 { askRestore = nil } }), titleVisibility: .visible) {
+            Button("Restore", role: .destructive) { if let doc = askRestore, let current = model.doc { model.store.makeCopyNow(current); model.replaceLibrary(with: doc); toasts.show("Your library was restored. The one you had is kept in Safety copies.", .success) }; askRestore = nil }
+            Button("Cancel", role: .cancel) { askRestore = nil }
+        } message: { Text("It holds \(askRestore?.apps.count ?? 0) apps. Your library goes back to how it was in this file. What you have now is saved first, so you can undo this.") }
+    }
+
+    /// Where the scheduled backups stand, in a line or two.
+    static func summary(_ prefs: ViewPrefs, now: Date = Date()) -> String {
+        func when(_ d: Date) -> String { d.formatted(.dateTime.weekday().month().day().hour().minute()) }
+        var lines: [String] = []
+        if prefs.backupFolder.isEmpty { lines.append("Choose a folder to save backups into: a NAS, a cloud-synced folder like iCloud Drive, or an external drive.") }
+        else if prefs.backupEveryHours == 0 { lines.append("Scheduled backups are off. You can still use “Back up now”.") }
+        else if let last = prefs.lastBackup {
+            let next = last.addingTimeInterval(Double(prefs.backupEveryHours) * 3600)
+            lines.append("Next backup: \(next <= now ? "due now" : when(next)).")
+        } else { lines.append("The first backup runs shortly.") }
+        if let last = prefs.lastBackup { lines.append("Last successful backup: \(when(last)).") }
+        return lines.joined(separator: "  ")
+    }
+
+    private func backUp() async {
+        guard let doc = model.doc, !prefs.backupFolder.isEmpty, !model.isDemo else { return }
+        working = true
+        defer { working = false }
+        let folder = URL(fileURLWithPath: prefs.backupFolder, isDirectory: true), keep = prefs.backupKeep == 0 ? Int.max : prefs.backupKeep
+        do {
+            try await Task.detached { _ = try BackupService.write(doc, to: folder, keep: keep) }.value
+            prefs.lastBackup = Date(); log.add("Saved a backup of your library", .success); toasts.show("Backup saved", .success)
+        } catch { toasts.show("Couldn't save the backup: " + error.localizedDescription, .error) }
+    }
+
+    private func chooseBackup() {
+        let panel = NSOpenPanel(); panel.allowedContentTypes = [.json, .plainText]; panel.allowsMultipleSelection = false
+        panel.message = "Choose a ReleaseSync backup"
+        if !prefs.backupFolder.isEmpty { panel.directoryURL = URL(fileURLWithPath: prefs.backupFolder) }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task {
+            let text = await Task.detached { (try? Data(contentsOf: url)).flatMap { $0.count < 20_000_000 ? String(data: $0, encoding: .utf8) : nil } }.value
+            guard let text else { toasts.show("That file can't be read.", .error); return }
+            if let doc = BackupService.library(from: text) { askRestore = doc; return }
+            // a backup or list from elsewhere (the Windows app's export, links): its apps are added to what is here
+            await add.importList(text, group: "", installAfter: false)
+            toasts.show(add.importStatus, .info)
+        }
+    }
+}
+
+// MARK: safety copies
+
+private struct SafetyCopiesCard: View {
+    @Environment(LibraryModel.self) private var model
+    @Environment(ViewPrefs.self) private var prefs
+    @Environment(Toasts.self) private var toasts
+    @State private var copies: [LibraryStore.Copy] = []
+    @State private var chosen: URL?
+    @State private var askBack: LibraryStore.Copy?
+
+    var body: some View {
+        @Bindable var prefs = prefs
+        SettingsRows {
+            SettingsHeading(title: "Safety copies on this Mac", text: "ReleaseSync's own automatic undo. It quietly keeps recent copies of your library next to it, so a damaged file or a bad import can be rolled back. Nothing to set up, and nothing leaves this Mac. For a copy kept somewhere else, use Scheduled backups above.")
+            SwitchRow(title: "Keep automatic safety copies", detail: "Dated copies of your library, groups, notes and Try later list (the last \(LibraryStore.copiesKept), at most one every 12 hours). If the library file is ever damaged, ReleaseSync repairs it from the newest good copy instead of starting empty.", isOn: $prefs.keepSafetyCopies)
+            SettingsDivider()
+            SettingRow(title: "Make a copy now", detail: "Handy right before a big import or clean-up.") {
+                HStack(spacing: 8) {
+                    Button("Copy now") { if let doc = model.doc, !model.isDemo { model.store.makeCopyNow(doc); refresh(); toasts.show("Copy saved", .success) } }.buttonStyle(SoftButtonStyle())
+                    Button("Open folder") { Finder.open(copies.isEmpty ? model.store.folder : model.store.copiesFolder) }.buttonStyle(SoftButtonStyle())
+                }.fixedSize()
+            }
+            SettingsDivider()
+            SettingRow(title: "Go back to an earlier copy", detail: "Returns your library to how it was at that time. What you have now is saved first, so you can undo this too.") {
+                HStack(spacing: 8) {
+                    Picker("Earlier copy", selection: $chosen) {
+                        if copies.isEmpty { Text("No copies yet").tag(URL?.none) }
+                        ForEach(copies) { Text($0.date.formatted(date: .abbreviated, time: .shortened)).tag(Optional($0.url)) }
+                    }.labelsHidden().frame(width: 190)
+                    Button("Restore…") { askBack = copies.first { $0.url == chosen } }.buttonStyle(DangerButtonStyle())
+                }.fixedSize().disabled(copies.isEmpty)
+            }
+        }
+        .onAppear(perform: refresh)
+        .confirmationDialog("Go back to this copy?", isPresented: Binding(get: { askBack != nil }, set: { if !$0 { askBack = nil } }), titleVisibility: .visible) {
+            Button("Go back", role: .destructive) {
+                if let c = askBack, let current = model.doc {
+                    if let old = model.store.read(c) { model.store.makeCopyNow(current); model.replaceLibrary(with: old); refresh(); toasts.show("Your library was put back", .success) }
+                    else { toasts.show("That copy can't be read, so nothing was changed.", .error) }
+                }
+                askBack = nil
+            }
+            Button("Cancel", role: .cancel) { askBack = nil }
+        } message: { Text("Your library returns to how it was at \(askBack?.date.formatted(date: .abbreviated, time: .shortened) ?? "that time"). What you have now is kept as a copy first.") }
+    }
+
+    private func refresh() {
+        copies = model.store.copies()
+        if !copies.contains(where: { $0.url == chosen }) { chosen = copies.first?.url }
+    }
+}
+
+// MARK: your devices and sharing
+
+private struct DevicesCard: View {
+    @Environment(LibraryModel.self) private var model
+    @Environment(ViewPrefs.self) private var prefs
+    @Environment(Toasts.self) private var toasts
+    @Environment(Navigator.self) private var nav
+    @State private var name = ""
+    @FocusState private var naming: Bool
+
+    var body: some View {
+        @Bindable var prefs = prefs
+        SettingsRows {
+            SettingsHeading(title: "Your devices and sharing", text: "These aren't backups. One keeps your devices in step; the other hands your list of apps to somebody else.")
+            SettingRow(title: "Sync across your devices", detail: "Optional. Keeps your apps, groups, favorites, notes and Try later list the same on every device you set up. What's installed stays per device.") {
+                Picker("Sync with", selection: Binding(get: { prefs.syncMode }, set: { prefs.syncMode = $0; Task { await model.sync() } })) {
                     Text("Off").tag(SyncConfig.Mode.off); Text("Private GitHub Gist").tag(SyncConfig.Mode.gist); Text("A shared folder").tag(SyncConfig.Mode.folder)
                 }.labelsHidden().frame(width: 190)
             }
             if prefs.syncMode == .gist {
-                Text("Your library is kept in a secret gist in your own GitHub account, using the token from the GitHub section (a classic token with the “gist” box ticked). Nothing goes to any other server. Add the same token on your other devices. The gist is created the first time you sync.")
-                    .font(.faint).foregroundStyle(Theme.faint).fixedSize(horizontal: false, vertical: true)
-                SettingRow(title: "Gist id", detail: "Only needed to point this Mac at a particular gist. Leave empty to use (or create) the usual one.") {
-                    TextField("", text: $prefs.syncGistId, prompt: Text("Automatic")).textFieldStyle(.roundedBorder).frame(width: 220)
+                Text("Your library is kept in a secret gist in your own GitHub account, using the token from the GitHub section (a classic token with the “gist” box ticked). Nothing goes to any other server. Add the same token on your other devices and they find it on their own.")
+                    .font(.dim).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
+                SettingsDivider()
+                SettingRow(title: "Gist", detail: "Created for you the first time you sync. You only need this if you want to point this Mac at a specific gist.") {
+                    TextField("Gist", text: $prefs.syncGistId, prompt: Text("Created on first sync")).labelsHidden().textFieldStyle(.roundedBorder).frame(width: 220)
                 }
             }
             if prefs.syncMode == .folder {
-                FolderRow(title: "Sync folder", detail: "A folder your sync app shares between your devices.", path: $prefs.syncFolderPath, defaultName: "Not chosen yet")
+                SettingsDivider()
+                FolderRow(title: "Sync folder", detail: "Pick a folder that iCloud Drive, Dropbox or any sync app shares between your devices.", path: Binding(get: { prefs.syncFolderPath }, set: { prefs.syncFolderPath = $0; Task { await model.sync() } }), defaultName: "No folder chosen")
             }
             if prefs.syncMode != .off {
-                SettingRow(title: "This device's name", detail: "How this Mac appears in the list of devices.") {
-                    TextField("", text: $name, prompt: Text(DeviceIdentity.make().name)).textFieldStyle(.roundedBorder).frame(width: 220)
-                        .onSubmit { prefs.deviceName = name; model.thisDevice.name = name.isEmpty ? DeviceIdentity.make().name : name }
+                SettingsDivider()
+                SecretField(title: "Lock with a passphrase", target: SecretTarget.syncPassphrase, prompt: "Type your passphrase", saved: "A passphrase is set on this Mac.", empty: "No passphrase set.",
+                            help: "Optional. Encrypts the synced library so nobody who can see the gist or folder can read it. Use the same passphrase on every device; if you forget it, a new sync file has to be started.",
+                            check: { $0.count < 8 ? "Use at least 8 characters for the passphrase." : nil }, onChange: { _ in await model.sync() })
+                    .padding(.vertical, 14)
+                SettingsDivider()
+                SettingRow(title: "This device's name", detail: "How this Mac appears in the list below.") {
+                    TextField("This device's name", text: $name, prompt: Text(model.thisDevice.name)).labelsHidden().textFieldStyle(.roundedBorder).frame(width: 220)
+                        .focused($naming).onSubmit(rename).onChange(of: naming) { _, on in if !on { rename() } }
                 }
-                SecretField(title: "Lock with a passphrase", target: SecretTarget.syncPassphrase, prompt: "Type your passphrase", saved: "A passphrase is saved in your Keychain.", empty: "No passphrase saved.",
-                            help: "Optional. Locks the synced copy so nobody who can see the gist or folder can read it. Use the same passphrase on every device; if you forget it, a new sync file has to be started.", heading: false,
-                            onChange: { await model.sync() })
-                HStack(spacing: 12) {
-                    Button { Task { await syncNow(model, toasts) } } label: { HStack(spacing: 8) { Image(systemName: "arrow.clockwise"); Text(model.isBusy ? "Syncing…" : "Sync now") } }
-                        .buttonStyle(OutlineButtonStyle()).disabled(model.isBusy)
-                    status
+                SettingsDivider()
+                SettingRow(title: "Sync now", detail: "It also syncs by itself a few seconds after you change something.") {
+                    HStack(spacing: 12) {
+                        Button(model.isBusy ? "Syncing…" : "Sync now") { Task { await syncNow(model, toasts) } }.buttonStyle(SoftButtonStyle()).disabled(model.isBusy)
+                    }
                 }
-                devices
+                status
+                devices.padding(.bottom, 14)
+            }
+            SettingsDivider()
+            SettingRow(title: "Share or import a list of apps", detail: "Export just your list of apps (their links and groups) to give to someone, or import a list from a file or links. It leaves out your settings, notes and Try later list, so it's not a backup.") {
+                Button("Import & Export") { nav.show(.importExport) }.buttonStyle(SoftButtonStyle()).fixedSize()
             }
         }
         .onAppear { name = prefs.deviceName }
     }
 
+    private func rename() {
+        let new = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard new != prefs.deviceName else { return }
+        prefs.deviceName = new
+        model.thisDevice.name = new.isEmpty ? (Host.current().localizedName ?? "This Mac") : new
+        Task { await model.sync() }
+    }
+
     @ViewBuilder private var status: some View {
-        switch model.syncState {
-        case .idle: if let last = model.lastSynced { Text("Synced \(RelativeDateTimeFormatter.short.localizedString(for: last, relativeTo: Date()))").font(.faint).foregroundStyle(Theme.faint) }
-        case .needsToken: Text("Add your GitHub token in the GitHub section first.").font(.faint).foregroundStyle(Theme.warn)
-        case .needsPassphrase(let wrong): Text(wrong ? "That passphrase didn't open the synced library." : "The synced library is locked. Enter its passphrase.").font(.faint).foregroundStyle(Theme.warn)
-        case .failed(let m), .keychainBlocked(let m): Text(m).font(.faint).foregroundStyle(Theme.danger)
-        case .off, .syncing: EmptyView()
+        Group {
+            switch model.syncState {
+            case .idle: if let last = model.lastSynced { Text("Synced \(RelativeDateTimeFormatter.short.localizedString(for: last, relativeTo: Date()))").foregroundStyle(Theme.dim) }
+            case .needsToken: Text("Add your GitHub token in the GitHub section first.").foregroundStyle(Theme.warn)
+            case .needsPassphrase(let wrong): Text(wrong ? "That passphrase didn't open the synced library." : "The synced library is locked. Enter its passphrase.").foregroundStyle(Theme.warn)
+            case .failed(let m), .keychainBlocked(let m): Text(m).foregroundStyle(Theme.danger)
+            case .off, .syncing: EmptyView()
+            }
         }
+        .font(.dim).fixedSize(horizontal: false, vertical: true).padding(.bottom, 12)
     }
 
     @ViewBuilder private var devices: some View {
@@ -100,151 +257,81 @@ private struct SyncSettingsCard: View {
     }
 }
 
-// MARK: backups
-
-private struct BackupsCard: View {
-    @Environment(LibraryModel.self) private var model
-    @Environment(ViewPrefs.self) private var prefs
-    @Environment(Toasts.self) private var toasts
-    @Environment(AddModel.self) private var add
-    @State private var askRestore: SyncDoc?
-
-    var body: some View {
-        @Bindable var prefs = prefs
-        SettingsCard {
-            Text("Scheduled backups to a folder you choose").font(.h2).foregroundStyle(Theme.text)
-            Text("A copy of your library kept somewhere other than this Mac: a NAS, an iCloud Drive or Dropbox folder, or an external drive, so a dead disk or a new Mac never costs you your setup. Your GitHub token and other keys are never included; they stay in your Keychain.")
-                .font(.dim).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
-            FolderRow(title: "Where to save backups", detail: "Any folder you can write to. ReleaseSync adds files named ReleaseSync-library-… and never touches anything else in it.", path: $prefs.backupFolder, defaultName: "Not chosen yet")
-            SettingsDivider()
-            SettingRow(title: "Back up automatically", detail: "How often a backup is saved while ReleaseSync is open. If the folder is offline, it tries again later.") {
-                Picker("", selection: $prefs.backupEveryDays) { Text("Off").tag(0); Text("Every day").tag(1); Text("Every week").tag(7) }.labelsHidden().frame(width: 130)
-            }
-            SettingsDivider()
-            SettingRow(title: "How many to keep", detail: "Older backups beyond this are deleted automatically, so the folder doesn't grow forever.") {
-                Picker("", selection: $prefs.backupKeep) { ForEach([3, 5, 10, 20, 50], id: \.self) { Text("\($0)").tag($0) } }.labelsHidden().frame(width: 80)
-            }
-            SettingsDivider()
-            HStack(spacing: 10) {
-                Button("Back up now") { backUp() }.buttonStyle(PrimaryButtonStyle(height: 34)).disabled(prefs.backupFolder.isEmpty)
-                Button("Restore from a backup file…") { chooseBackup() }.buttonStyle(OutlineButtonStyle(height: 34))
-                if let last = prefs.lastBackup { Text("Last backup \(RelativeDateTimeFormatter.short.localizedString(for: last, relativeTo: Date()))").font(.faint).foregroundStyle(Theme.faint) }
-            }
-        }
-        .confirmationDialog("Restore this backup?", isPresented: Binding(get: { askRestore != nil }, set: { if !$0 { askRestore = nil } }), titleVisibility: .visible) {
-            Button("Restore", role: .destructive) { if let doc = askRestore, let current = model.doc { model.store.makeCopyNow(current); model.replaceLibrary(with: doc); toasts.show("Your library was restored. The one you had is kept in Safety copies.", .success) }; askRestore = nil }
-            Button("Cancel", role: .cancel) { askRestore = nil }
-        } message: { Text("Your library goes back to how it was in this file. What you have now is saved first, so you can undo this.") }
-    }
-
-    private func backUp() {
-        guard let doc = model.doc, !prefs.backupFolder.isEmpty else { return }
-        do { try BackupService.write(doc, to: URL(fileURLWithPath: prefs.backupFolder, isDirectory: true), keep: prefs.backupKeep); prefs.lastBackup = Date(); toasts.show("Backup saved", .success) }
-        catch { toasts.show("Couldn't save the backup: " + error.localizedDescription, .error) }
-    }
-
-    private func chooseBackup() {
-        let panel = NSOpenPanel(); panel.allowedContentTypes = [.json, .plainText]; panel.allowsMultipleSelection = false
-        if !prefs.backupFolder.isEmpty { panel.directoryURL = URL(fileURLWithPath: prefs.backupFolder) }
-        guard panel.runModal() == .OK, let url = panel.url, let data = try? Data(contentsOf: url), data.count < 20_000_000, let text = String(data: data, encoding: .utf8) else { return }
-        if let doc = BackupService.library(from: text) { askRestore = doc }
-        else { Task { await add.importList(text, group: "", installAfter: false); toasts.show(add.importStatus, .info) } }
-    }
-}
-
-// MARK: safety copies
-
-private struct SafetyCopiesCard: View {
-    @Environment(LibraryModel.self) private var model
-    @Environment(Toasts.self) private var toasts
-    @State private var copies: [LibraryStore.Copy] = []
-    @State private var askBack: LibraryStore.Copy?
-
-    var body: some View {
-        SettingsCard {
-            Text("Safety copies on this Mac").font(.h2).foregroundStyle(Theme.text)
-            Text("ReleaseSync's own automatic undo. It quietly keeps recent copies of your library next to it (the last \(LibraryStore.copiesKept), at most one every 12 hours), so a damaged file or a bad import can be rolled back. Nothing to set up and nothing leaves this Mac; for a copy kept somewhere else, use the scheduled backups above.")
-                .font(.dim).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 10) {
-                Button("Make a copy now") { if let doc = model.doc { model.store.makeCopyNow(doc); copies = model.store.copies(); toasts.show("Copy saved", .success) } }.buttonStyle(OutlineButtonStyle(height: 34))
-                Button("Open the folder") { NSWorkspace.shared.open(model.store.copiesFolder.deletingLastPathComponent()) }.buttonStyle(OutlineButtonStyle(height: 34))
-            }
-            if !copies.isEmpty {
-                SettingRow(title: "Go back to an earlier copy", detail: "Returns your library to how it was then. What you have now is saved first, so you can undo this too.") {
-                    Menu("Choose…") { ForEach(copies) { c in Button(c.date.formatted(date: .abbreviated, time: .shortened)) { askBack = c } } }.menuStyle(.button).fixedSize()
-                }
-            }
-        }
-        .onAppear { copies = model.store.copies() }
-        .confirmationDialog("Go back to this copy?", isPresented: Binding(get: { askBack != nil }, set: { if !$0 { askBack = nil } }), titleVisibility: .visible) {
-            Button("Go back", role: .destructive) {
-                if let c = askBack, let old = model.store.read(c), let current = model.doc { model.store.makeCopyNow(current); model.replaceLibrary(with: old); copies = model.store.copies(); toasts.show("Your library was put back", .success) }
-                askBack = nil
-            }
-            Button("Cancel", role: .cancel) { askBack = nil }
-        } message: { Text("Your library returns to how it was at \(askBack?.date.formatted(date: .abbreviated, time: .shortened) ?? "that time"). What you have now is kept as a copy first.") }
-    }
-}
-
 // MARK: maintenance
 
 private struct MaintenanceCard: View {
     @Environment(LibraryModel.self) private var model
     @Environment(ViewPrefs.self) private var prefs
     @Environment(Toasts.self) private var toasts
-    @Environment(Navigator.self) private var nav
     @State private var askReset = false
     @State private var askUninstall = false
-    @State private var alsoData = false
 
     var body: some View {
-        SettingsCard {
-            Text("Your list of apps, and housekeeping").font(.h2).foregroundStyle(Theme.text)
-            SettingRow(title: "Share or import a list of apps", detail: "Export just your list of apps (their links and groups) to give to someone, or import a list from a file or links. It leaves out your notes and Try later list, so it's not a backup.") {
-                Button("Import & Export") { nav.show(.importExport) }.buttonStyle(OutlineButtonStyle(height: 30))
+        SettingsRows {
+            SettingRow(title: "Uninstall ReleaseSync", detail: "Moves ReleaseSync to the Trash. Apps you installed with it stay installed.") {
+                Button("Uninstall…") { askUninstall = true }.buttonStyle(DangerButtonStyle()).fixedSize()
             }
             SettingsDivider()
             SettingRow(title: "Data folder", detail: "Where your library lives on this Mac.") {
-                Button("Open folder") { NSWorkspace.shared.open(model.store.folder) }.buttonStyle(OutlineButtonStyle(height: 30))
+                Button("Open folder") { Finder.open(model.store.folder) }.buttonStyle(SoftButtonStyle()).fixedSize()
             }
             SettingsDivider()
             SettingRow(title: "Clear update cache", detail: "Forget what was saved about your apps' releases, so the next check fetches everything again.") {
-                Button("Clear cache") { Task { await model.clearUpdateCache(); toasts.show("Cleared. The next check fetches everything again.", .success) } }.buttonStyle(OutlineButtonStyle(height: 30))
+                Button("Clear cache") { Task { await model.clearUpdateCache(); toasts.show("Cache cleared. The next check will fetch everything fresh.", .success) } }.buttonStyle(SoftButtonStyle()).fixedSize()
             }
             SettingsDivider()
-            SettingRow(title: "Reset settings", detail: "Put every preference back to its default. Your library and token stay.") {
-                Button("Reset settings") { askReset = true }.buttonStyle(OutlineButtonStyle(height: 30))
-            }
-            SettingsDivider()
-            SettingRow(title: "Uninstall ReleaseSync", detail: "Moves ReleaseSync to the Trash. Apps you installed with it stay installed.") {
-                Button("Uninstall…") { askUninstall = true }.buttonStyle(OutlineButtonStyle(height: 30))
+            SettingRow(title: "Reset settings", detail: "Restore every preference to its default. Your library and token stay.") {
+                Button("Reset settings") { askReset = true }.buttonStyle(DangerButtonStyle()).fixedSize()
             }
         }
-        .confirmationDialog("Reset settings?", isPresented: $askReset, titleVisibility: .visible) {
-            Button("Reset", role: .destructive) { prefs.resetPreferences(); toasts.show("Settings are back to their defaults", .success) }
+        .confirmationDialog("Reset all settings?", isPresented: $askReset, titleVisibility: .visible) {
+            Button("Reset settings", role: .destructive) {
+                prefs.resetPreferences()
+                Task { await LoginItem().set(false) }
+                toasts.show("Settings reset to defaults", .success)
+            }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("Your library, your token and your sync setup are not touched.") }
+        } message: { Text("Appearance, update and installation preferences return to their defaults, and ReleaseSync no longer opens at login. Your library, token and sync setup are kept.") }
         .alert("Uninstall ReleaseSync?", isPresented: $askUninstall) {
-            Button("Move to Trash", role: .destructive) { SelfUninstall.run(deleteData: false) }
-            Button("Move to Trash and delete my data", role: .destructive) { SelfUninstall.run(deleteData: true) }
+            Button("Move to Trash", role: .destructive) { uninstall(deleteData: false) }
+            Button("Move to Trash and delete my data", role: .destructive) { uninstall(deleteData: true) }
             Button("Cancel", role: .cancel) {}
         } message: { Text("ReleaseSync moves itself to the Trash and quits. Apps you installed with it stay installed. “Delete my data” also removes your library, settings and saved keys from this Mac (your synced copy, if any, stays online).") }
     }
+
+    private func uninstall(deleteData: Bool) {
+        Task { if let problem = await SelfUninstall.run(deleteData: deleteData) { toasts.show(problem, .error) } }
+    }
 }
 
-/// Removes ReleaseSync from this Mac. Everything goes to the Trash first, so it can be put back.
+enum Finder {
+    /// Opens a folder, making it first if nothing has been saved there yet.
+    static func open(_ folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(folder)
+    }
+}
+
+/// Removes ReleaseSync from this Mac. The app and its files go to the Trash, so they can be put back; only the saved keys are deleted outright.
 enum SelfUninstall {
-    @MainActor static func run(deleteData: Bool) {
-        let fm = FileManager.default
+    /// Quits when it worked; otherwise returns the problem. The app goes first: if that fails nothing else is touched.
+    @MainActor static func run(deleteData: Bool) async -> String? {
+        do { _ = try await NSWorkspace.shared.recycle([Bundle.main.bundleURL]) }
+        catch { return "ReleaseSync couldn't be moved to the Trash: \(error.localizedDescription)" }
+        await LoginItem().set(false)
         if deleteData {
-            var folders: [URL] = []
-            if let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first { folders.append(support.appendingPathComponent("ReleaseSync", isDirectory: true)) }
-            if let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first { folders.append(caches.appendingPathComponent("ReleaseSync", isDirectory: true)) }
-            for f in folders where fm.fileExists(atPath: f.path) { try? fm.trashItem(at: f, resultingItemURL: nil) }
-            let keychain = KeychainSecretStore()
-            for target in [SecretTarget.gitHubToken, SecretTarget.syncPassphrase, SecretTarget.virusTotalKey, "ReleaseSync/CacheKey"] { try? keychain.delete(target) }
+            await Task.detached {
+                let fm = FileManager.default
+                for place in [FileManager.SearchPathDirectory.applicationSupportDirectory, .cachesDirectory] {
+                    guard let folder = fm.urls(for: place, in: .userDomainMask).first?.appendingPathComponent("ReleaseSync", isDirectory: true), fm.fileExists(atPath: folder.path) else { continue }
+                    try? fm.trashItem(at: folder, resultingItemURL: nil)
+                }
+                let keychain = KeychainSecretStore()
+                for target in [SecretTarget.gitHubToken, SecretTarget.syncPassphrase, SecretTarget.virusTotalKey, EncryptedFileBlobStore.keyTarget] { try? keychain.delete(target) }
+            }.value
             if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
         }
-        NSWorkspace.shared.recycle([Bundle.main.bundleURL]) { _, _ in DispatchQueue.main.async { NSApp.terminate(nil) } }
+        NSApp.terminate(nil)
+        return nil
     }
 }

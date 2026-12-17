@@ -2,11 +2,6 @@ import AppKit
 import ReleaseSyncKit
 import SwiftUI
 
-extension AddModel {
-    /// Until the Add window learns to take the app that is already here (delete this when it does).
-    func open(_ input: String, existing: ScannedApp?) async { await open(input) }
-}
-
 struct ScanPage: View {
     @Environment(LibraryModel.self) private var model
     @Environment(ScanModel.self) private var scan

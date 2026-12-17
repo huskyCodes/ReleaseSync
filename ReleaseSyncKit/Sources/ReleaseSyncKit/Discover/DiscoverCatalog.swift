@@ -20,7 +20,7 @@ public enum DiscoverCatalog {
                          seeds: ["HarbourMasters/Shipwright", "HarbourMasters/2ship2harkinian", "HarbourMasters/Starship", "sm64-port/sm64-port", "OpenRCT2/OpenRCT2", "OpenTTD/OpenTTD", "diasurgical/devilutionX", "RSDKModding/RSDKv5-Decompilation", "Eukaryot/sonic3air", "ScummVM/scummvm", "OpenMW/openmw", "OpenRA/OpenRA", "ZDoom/gzdoom", "dhewm/dhewm3", "yquake2/yquake2", "OpenXcom/OpenXcom"]),
         DiscoverCategory(key: "emulators", title: "Emulators",
                          topics: ["topic:emulator topic:macos", "topic:emulation topic:macos", "topic:nintendo-switch topic:emulator", "topic:playstation topic:emulator"],
-                         seeds: ["dolphin-emu/dolphin", "PCSX2/pcsx2", "RPCS3/rpcs3", "stenzek/duckstation", "hrydgard/ppsspp", "flyinghead/flycast", "shadps4-emu/shadPS4", "azahar-emu/azahar", "xemu-project/xemu", "melonDS-emu/melonDS", "mgba-emu/mgba", "SourMesen/Mesen2", "libretro/RetroArch", "Vita3K/Vita3K", "ares-emulator/ares", "joncampbell123/dosbox-x", "snes9x/snes9x"]),
+                         seeds: ["forgejo:git.eden-emu.dev|eden-emu/eden", "dolphin-emu/dolphin", "PCSX2/pcsx2", "RPCS3/rpcs3", "stenzek/duckstation", "hrydgard/ppsspp", "flyinghead/flycast", "shadps4-emu/shadPS4", "azahar-emu/azahar", "xemu-project/xemu", "melonDS-emu/melonDS", "mgba-emu/mgba", "SourMesen/Mesen2", "libretro/RetroArch", "Vita3K/Vita3K", "ares-emulator/ares", "joncampbell123/dosbox-x", "snes9x/snes9x"]),
         DiscoverCategory(key: "utilities", title: "Utilities",
                          topics: ["topic:macos topic:utility", "topic:menubar-app", "topic:macos topic:productivity", "topic:window-manager topic:macos"],
                          seeds: ["rxhanson/Rectangle", "exelban/stats", "lwouis/alt-tab-macos", "MonitorControl/MonitorControl", "Hammerspoon/hammerspoon", "pqrs-org/Karabiner-Elements", "nikitabobko/AeroSpace", "jordanbaird/Ice", "ianyh/Amethyst", "aonez/Keka", "transmission/transmission"]),
@@ -52,6 +52,13 @@ public enum DiscoverCatalog {
                          topics: ["topic:browser topic:macos", "topic:download-manager", "topic:vpn topic:macos", "topic:rss-reader topic:macos"],
                          seeds: ["zen-browser/desktop", "brave/brave-browser", "Floorp-Projects/Floorp", "mullvad/mullvad-browser", "agalwood/Motrix", "transmission/transmission"]),
     ]
+
+    /// A pick written as `forgejo:host|owner/repo` lives on a self-hosted Forgejo/Gitea site; plain `owner/repo` is on GitHub.
+    static func selfHosted(_ seed: String) -> RepoRef? {
+        guard seed.hasPrefix("forgejo:"), let bar = seed.firstIndex(of: "|") else { return nil }
+        let path = seed[seed.index(after: bar)...].split(separator: "/").map(String.init)
+        return path.count == 2 ? RepoRef(source: String(seed[..<bar]), owner: path[0], repo: path[1]) : nil
+    }
 
     public static func find(_ key: String?) -> DiscoverCategory { categories.first { $0.key == key } ?? categories[0] }
 }

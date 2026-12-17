@@ -192,5 +192,47 @@ enum DemoLibrary {
         for i in items.indices { items[i].hasMacBuild = i != 4 }
         return items
     }
+
+    // MARK: searching, a developer, stars and the two project windows (for the screenshots)
+
+    static func found() -> [DiscoverItem] {
+        let words = [("sample-co/clip-tamer", 4_700, "Keeps a searchable history of everything you copy.", "Swift"), ("example-org/pixel-player", 12_400, "A small, fast media player for video and music.", "C++"), ("demo-labs/clip-pocket-with-a-rather-long-name", 310, "", "Go"),
+                     ("fake-works/shelf", 88, "A shelf for files you are about to move somewhere, with a description long enough to need a second line and then some more.", "Swift")]
+        return words.map { full, stars, text, language in
+            var r = RepoInfo(); let parts = full.split(separator: "/").map(String.init)
+            r.fullName = full; r.ownerLogin = parts[0]; r.name = parts[1]; r.stars = stars; r.description = text; r.language = language; r.createdAt = .now() - Timestamp.days(400)
+            return DiscoverItem(r)
+        }
+    }
+
+    static func starred() -> [DiscoverItem] {
+        discover().enumerated().map { i, item in var s = DiscoverItem(item.repo); s.hasMacBuild = i == 1 ? nil : true; s.starredAt = .now() - Timestamp.days(Int64(i * 40 + 2)); return s }
+    }
+
+    static func owner() -> UserInfo {
+        var u = UserInfo(); u.login = "demo-labs"; u.name = "Demo Labs"; u.type = "Organization"; u.bio = "Small, calm apps for people who like their computer quiet."; u.publicRepos = 34; u.followers = 2_150; u.location = "Nowhere in particular"
+        return u
+    }
+
+    static func project() -> (info: RepoInfo, releases: [ReleaseInfo]) {
+        let now = Timestamp.now()
+        var r = RepoInfo()
+        r.fullName = "demo-labs/rapid-sketch"; r.name = "rapid-sketch"; r.ownerLogin = "demo-labs"; r.description = "Sketch ideas fast, with layers and a calm interface."; r.stars = 8_400; r.forks = 312; r.openIssues = 47; r.language = "Rust"
+        r.topics = ["drawing", "graphics", "desktop", "sketching", "macos"]; r.licenseSpdx = "MIT"; r.createdAt = now - Timestamp.days(1500); r.pushedAt = now - Timestamp.days(2); r.homepage = "https://example.test/rapid-sketch"
+        func release(_ tag: String, _ days: Int64, pre: Bool = false) -> ReleaseInfo {
+            var x = ReleaseInfo(); x.tag = tag; x.publishedAt = now - Timestamp.days(days); x.prerelease = pre; x.body = "## What's new\n- Faster start-up and a calmer interface\n- **Fixed** a crash when opening large files\n- Updated the translations"
+            let v = tag.dropFirst()
+            x.assets = [("RapidSketch-\(v)-universal.dmg", 41), ("RapidSketch-\(v)-macos-x64.zip", 38), ("RapidSketch-\(v)-setup.exe", 36), ("RapidSketch-\(v)-linux-x86_64.AppImage", 44)].map { AssetInfo(name: $0, url: "https://example.test/" + $0, size: $1 * 1_048_576, digest: "sha256:00") }
+            return x
+        }
+        return (r, [release("v5.0.0-beta.1", 4, pre: true), release("v4.2.0", 12), release("v4.1.3", 40), release("v4.1.0", 75), release("v4.0.0", 130)])
+    }
+
+    static func projectDetails() -> RepoDetailsModel.Details {
+        let p = project(); var org = owner(); org.createdAt = .now() - Timestamp.days(2000)
+        var d = RepoDetailsModel.Details(info: p.info, releases: p.releases, readme: "Rapid Sketch\n\nSketch ideas as fast as you have them. Layers, a calm interface, and files that open anywhere.\n\nInstalling\nDownload the latest release, open it, and drag the app to Applications.\n\nKeys\n• B for the brush\n• E for the eraser\n• Space to move around")
+        d.hints = ProjectHint.about(p.info, latest: d.latest, owner: org)
+        return d
+    }
 }
 #endif

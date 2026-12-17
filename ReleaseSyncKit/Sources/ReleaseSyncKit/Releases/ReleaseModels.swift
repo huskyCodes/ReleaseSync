@@ -64,6 +64,30 @@ public struct RepoInfo: Equatable, Sendable, Codable {
     public init() {}
 }
 
+/// A person or organization on GitHub.
+public struct UserInfo: Equatable, Sendable, Codable {
+    public var login = ""
+    public var name: String?
+    public var avatarUrl: String?
+    public var bio: String?
+    public var location: String?
+    public var type: String?
+    public var publicRepos = 0
+    public var followers = 0
+    public var createdAt: Timestamp?
+
+    public init() {}
+    public var displayName: String { isBlank(name) ? login : name! }
+    public var isOrganization: Bool { type?.lowercased() == "organization" }
+}
+
+/// A project someone starred, and when.
+public struct StarredRepo: Equatable, Sendable, Codable {
+    public var repo: RepoInfo
+    public var at: Timestamp?
+    public init(repo: RepoInfo, at: Timestamp?) { self.repo = repo; self.at = at }
+}
+
 /// The releases of a project, as one request returned them.
 public struct ReleaseResult: Equatable, Sendable {
     /// The site said nothing changed since the saved copy (the request cost nothing against GitHub's allowance).
@@ -111,6 +135,20 @@ extension ReleaseInfo {
             let (a, b) = ($0.element.publishedAt?.ticks ?? 0, $1.element.publishedAt?.ticks ?? 0)
             return a != b ? a > b : $0.offset < $1.offset
         }.map(\.element)
+    }
+}
+
+extension UserInfo {
+    init(github v: JSONValue) {
+        login = (try? v.string("login")) ?? ""
+        name = try? v.string("name")
+        avatarUrl = try? v.string("avatar_url")
+        bio = try? v.string("bio")
+        location = try? v.string("location")
+        type = try? v.string("type")
+        publicRepos = (try? v.int("public_repos")) ?? 0
+        followers = (try? v.int("followers")) ?? 0
+        createdAt = try? v.timestamp("created_at")
     }
 }
 

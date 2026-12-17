@@ -1,22 +1,6 @@
 import ReleaseSyncKit
 import SwiftUI
 
-/// The button for something that takes away (Windows `DangerButton`).
-struct DangerButtonStyle: ButtonStyle {
-    var height: CGFloat = Theme.buttonHeight
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(Theme.danger)
-            .padding(.horizontal, 14)
-            .frame(minHeight: height)
-            .background(Theme.dangerSoft, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.5)
-    }
-}
-
 /// A line to type on, with the look of the app's other boxes.
 struct BoxedField: View {
     let hint: String

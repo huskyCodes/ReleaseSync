@@ -193,10 +193,10 @@ final class ScanModel {
         await library.prepareClient()
         let client = library.sourceClient
         do {
-            ref = try await Self.identify(ref, client)
+            ref = try await client.resolve(ref)          // a link to some other site: is it Forgejo (Gitea) or GitLab?
             var info: RepoInfo?
             if page {
-                let i = try await client.repo(source: ref.source, owner: ref.owner, repo: ref.repo)
+                let i = try await client.recentRepo(source: ref.source, owner: ref.owner, repo: ref.repo)
                 info = i; ref = RepoRef(source: ref.source, owner: i.ownerLogin.isEmpty ? ref.owner : i.ownerLogin, repo: i.name.isEmpty ? ref.repo : i.name)
             }
             let releases = try await client.releases(source: ref.source, owner: ref.owner, repo: ref.repo, etag: nil).releases
@@ -209,16 +209,6 @@ final class ScanModel {
             if problem.status == 404 { change(id) { $0.ref = nil; $0.kind = nil; $0.info = nil; $0.selected = false; $0.note = "The project page it points to couldn't be read" } }
             return problem
         }
-    }
-
-    /// A link to some other site can be a Forgejo (Gitea) or a GitLab site; asking for the project tells which.
-    private static func identify(_ ref: RepoRef, _ client: SourceClient) async throws -> RepoRef {
-        guard ref.source.hasPrefix("unknown:") else { return ref }
-        let host = ref.source.dropFirst("unknown:".count), path = (ref.fullPath ?? "\(ref.owner)/\(ref.repo)").split(separator: "/").map(String.init)
-        if (try? await client.repo(source: "forgejo:" + host, owner: ref.owner, repo: ref.repo)) != nil { return RepoRef(source: "forgejo:" + host, owner: ref.owner, repo: ref.repo) }
-        let nested = RepoRef(source: "gitlab:" + host, owner: path.dropLast().joined(separator: "/"), repo: path.last ?? ref.repo)
-        if (try? await client.repo(source: nested.source, owner: nested.owner, repo: nested.repo)) != nil { return nested }
-        throw SourceError("Couldn't find a project at \(host)/\(ref.owner)/\(ref.repo). Check the address.")
     }
 
     // MARK: what a row means

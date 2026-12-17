@@ -10,6 +10,8 @@ final class LibraryStore: @unchecked Sendable {
     private let lock = NSLock()
     static let copiesKept = 10
     static let copyEvery: TimeInterval = 12 * 3600
+    /// Whether dated copies are made by themselves (from Settings). Copies asked for by hand are always made.
+    var automaticCopies: () -> Bool = { true }
 
     init(url: URL) { self.url = url }
 
@@ -43,7 +45,7 @@ final class LibraryStore: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data(doc.text().utf8).write(to: url, options: .atomic)
-        copyIfDue(doc)
+        if automaticCopies() { copyIfDue(doc) }
     }
 
     // MARK: safety copies

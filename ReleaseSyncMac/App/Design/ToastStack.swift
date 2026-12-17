@@ -10,7 +10,7 @@ struct ToastStack: View {
                     Image(systemName: symbol(toast.kind)).foregroundStyle(tint(toast.kind)).font(.system(size: 14))
                     Text(toast.message).font(.system(size: 13)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
                     Button { toasts.dismiss(toast) } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.faint) }
-                        .buttonStyle(.plain).help("Close")
+                        .buttonStyle(.plain).help("Close").accessibilityLabel("Close")
                 }
                 .padding(.horizontal, 14).padding(.vertical, 12)
                 .frame(minWidth: 260, maxWidth: 420, alignment: .leading)
@@ -22,7 +22,7 @@ struct ToastStack: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-        .animation(.easeOut(duration: 0.2), value: toasts.items)
+        .animation(Theme.motion(.easeOut(duration: 0.2)), value: toasts.items)
         .allowsHitTesting(!toasts.items.isEmpty)
     }
 

@@ -10,6 +10,7 @@ struct AppModels {
     let library: LibraryModel
     let install: InstallModel
     let add: AddModel
+    let details: RepoDetailsModel
     let discover: DiscoverModel
     let scan: ScanModel
     let importer: ImportModel
@@ -34,9 +35,15 @@ struct AppModels {
             await library.prepareClient()
             return await client.attestations(owner: owner, repo: repo, sha256: sha)
         }
-        let discover = DiscoverModel(client: client, prefs: prefs, meter: meter, blobs: EncryptedFileBlobStore(url: EncryptedFileBlobStore.defaultURL("discover.cache"), secrets: keychain))
-        return AppModels(prefs: prefs, library: library, install: InstallModel(installer: installer, log: activity, toasts: toasts), discover: discover, scan: ScanModel(),
+        let discover = DiscoverModel(client: client, prefs: prefs, meter: meter, blobs: EncryptedFileBlobStore(url: EncryptedFileBlobStore.defaultURL("discover.cache"), secrets: keychain),
+                                     starBlobs: EncryptedFileBlobStore(url: EncryptedFileBlobStore.defaultURL("stars.cache"), secrets: keychain))
+        let models = AppModels(prefs: prefs, library: library, install: InstallModel(installer: installer, log: activity, toasts: toasts), discover: discover, scan: ScanModel(),
                          lan: LanModel(secrets: LanPairSecrets(store: keychain)), toasts: toasts, activity: activity)
+        models.add.findApps = {
+            let folders = ScanModel.standardFolders + prefs.scanFolders.map { URL(fileURLWithPath: $0, isDirectory: true) }
+            return await Task.detached(priority: .userInitiated) { ScanModel.findApps(in: folders) }.value
+        }
+        return models
     }
 
     /// Made-up data to look at. Nothing is read from this Mac, saved or fetched.
@@ -68,9 +75,10 @@ struct AppModels {
         self.nav = nav ?? Navigator()
         actions = AppActions(library: library, install: install, prefs: prefs, toasts: toasts, log: activity, nav: self.nav)
         add = AddModel(library: library, install: install, toasts: toasts, log: activity)
+        details = RepoDetailsModel(library: library, toasts: toasts)
         scan.connect(library: library, install: install, prefs: prefs, toasts: toasts, log: activity)
         importer = ImportModel(library: library, install: install, add: add, scan: scan, toasts: toasts, log: activity)
-        scheduler = UpdateScheduler(library: library, install: install, prefs: prefs, log: activity)
+        scheduler = UpdateScheduler(library: library, install: install, prefs: prefs, log: activity, toasts: toasts)
         library.syncConfig = { prefs.syncConfig }
         library.checkConcurrency = { prefs.parallelChecks }
         library.thisDevice = DeviceIdentity.make(name: prefs.deviceName.isEmpty ? Host.current().localizedName : prefs.deviceName)
@@ -79,15 +87,41 @@ struct AppModels {
             let info = library.releases[key], listed = info?.releases.first { $0.tag == tag }?.assets ?? []
             return listed.isEmpty && tag == info?.latestTag ? info?.assets ?? [] : listed
         }
+        library.store.automaticCopies = { [defaults = prefs.defaults] in defaults.object(forKey: "KeepSafetyCopies") as? Bool ?? true }     // (asked for from any thread)
         add.installAfterAdding = { prefs.installAfterAdding }
         add.newAppsIncludePrereleases = { prefs.defaultPrereleases }
+        wireDiscovery()
+    }
+
+    /// Searching, a project's details and adding it are separate models that hand over to each other.
+    private func wireDiscovery() {
+        let (add, details, discover, nav, prefs, library, toasts, activity) = (add, details, discover, nav, prefs, library, toasts, activity)
+        add.showsHints = { prefs.safetyHints }
+        details.showsHints = { prefs.safetyHints }
+        add.showPage = { nav.show($0) }
+        add.showApp = { nav.open($0) }
+        add.searchDiscover = { [weak discover] in discover?.search($0, for: $1) }
+        add.showOwner = { [weak discover] in discover?.showOwner(source: $0, login: $1) }
+        add.opened = { [weak details] in details?.close() }
+        add.picked = { [weak discover] in if discover?.choosingFor != nil { discover?.backToBrowse(); nav.show(.scan) } }        // back to the app it was picked for
+        actions.showDetails = { [weak details, weak library] app in
+            var info = RepoInfo()
+            info.source = app.source; info.ownerLogin = app.owner; info.name = app.repo; info.fullName = app.fullName
+            info.avatarUrl = library?.releases[app.key]?.meta?.avatarUrl
+            Task { await details?.open(info) }
+        }
+        actions.showDeveloper = { [weak discover] in discover?.showOwner(source: $0.source, login: $0.owner) }
+        discover.prepare = { await library.prepareClient() }
+        discover.showPage = { [weak add, weak details] in add?.close(); details?.close(); nav.closeDrawer(); nav.show(.discover) }
+        discover.say = { toasts.show($0, $1) }
+        discover.note = { activity.add($0, .success) }
     }
 }
 
 extension View {
     /// Gives a screen every model it may ask for.
     func models(_ m: AppModels) -> some View {
-        environment(m.prefs).environment(m.library).environment(m.install).environment(m.add).environment(m.discover).environment(m.scan).environment(m.importer).environment(m.scheduler)
-            .environment(m.lan).environment(m.toasts).environment(m.activity).environment(m.nav).environment(m.actions)
+        environment(m.prefs).environment(m.library).environment(m.install).environment(m.add).environment(m.details).environment(m.discover).environment(m.scan).environment(m.importer)
+            .environment(m.scheduler).environment(m.lan).environment(m.toasts).environment(m.activity).environment(m.nav).environment(m.actions)
     }
 }

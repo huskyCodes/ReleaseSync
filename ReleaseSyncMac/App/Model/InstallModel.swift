@@ -218,7 +218,7 @@ final class InstallModel {
         }
     }
 
-    /// Updates every app that has one waiting, up to three at a time, and shows one message at the end.
+    /// Updates every app that has one waiting, up to three at a time. What to say about it at the end is up to the caller (`UpdateSummary.text`).
     @discardableResult
     func updateAll(_ items: [(app: SyncApp, info: AppRelease?)]) async -> UpdateSummary {
         let todo = items.filter { let f = facts($0.app, $0.info); return f.hasUpdate && f.macAsset != nil && busy[$0.app.key] == nil }
@@ -240,7 +240,6 @@ final class InstallModel {
                 next()
             }
         }
-        if let text = summary.text { toasts.show(text, summary.problems.isEmpty ? .success : .warn) }
         return summary
     }
 

@@ -10,10 +10,19 @@ final class ViewPrefs {
     enum Layout: String { case grid = "Grid", list = "List" }
     enum Appearance: String, CaseIterable { case system = "System", dark = "Dark", light = "Light" }
 
+    enum Density: String, CaseIterable { case comfortable = "Comfortable", compact = "Compact" }
+
+    /// The choices offered in Settings (the same ones as on Windows).
+    static let accents = ["#6C8CFF", "#8B5CF6", "#EC6BA8", "#F2685B", "#F59E42", "#3DC48C", "#22B8CF", "#94A3B8"]
+    static let interfaceSizes: [(name: String, scale: Double)] = [("80%", 0.8), ("90%", 0.9), ("100%", 1), ("110%", 1.1), ("125%", 1.25), ("150%", 1.5)]
+    static let checkIntervals: [(name: String, minutes: Int)] = [("Every 15 minutes", 15), ("Every 30 minutes", 30), ("Every hour", 60), ("Every 3 hours", 180), ("Every 6 hours", 360), ("Every 12 hours", 720), ("Daily", 1440), ("Manually only", 0)]
+    static let backupIntervals: [(name: String, hours: Int)] = [("Off", 0), ("Every 6 hours", 6), ("Every 12 hours", 12), ("Daily", 24), ("Every 3 days", 72), ("Weekly", 168), ("Every 2 weeks", 336), ("Monthly", 720)]
+    static let backupKeeps: [(name: String, count: Int)] = [("Newest 5", 5), ("Newest 10", 10), ("Newest 30", 30), ("Newest 100", 100), ("Keep all", 0)]
+
     static let librarySorts = ["Name", "Recently updated", "Recently added", "Status"]
     static let trySorts: [(name: String, key: String)] = [("Recently saved", "recent"), ("Oldest first", "oldest"), ("Name A–Z", "name"), ("Most stars", "stars"), ("Type", "type")]
 
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     @ObservationIgnored private var loading = true
 
     var viewMode = Layout.grid { didSet { save("ViewMode", viewMode.rawValue) } }
@@ -41,11 +50,15 @@ final class ViewPrefs {
     var syncGistId = "" { didSet { save("SyncGistId", syncGistId) } }
     /// How this Mac is named in the list of devices.
     var deviceName = "" { didSet { save("DeviceName", deviceName) } }
-    /// How often to look for new versions while the app is open; 0 is never.
-    var checkEveryHours = 6 { didSet { save("CheckEveryHours", checkEveryHours) } }
+    /// The GitHub name the saved token belongs to, shown in the sidebar (it is not a secret).
+    var gitHubLogin = "" { didSet { save("GitHubLogin", gitHubLogin) } }
+    /// How often to look for new versions while the app is running; 0 is only when asked.
+    var checkEveryMinutes = 360 { didSet { save("CheckEveryMinutes", checkEveryMinutes) } }
     /// Tell the person once about each new version.
     var notifyOfUpdates = true { didSet { save("NotifyOfUpdates", notifyOfUpdates) } }
     var discoverIntroSeen = false { didSet { save("DiscoverIntroSeen", discoverIntroSeen) } }
+    /// Whose stars the Your stars tab shows.
+    var starsUser = "" { didSet { save("StarsUser", starsUser) } }
 
     // Scan
     /// Folders to look for apps in, besides the usual ones.
@@ -62,6 +75,10 @@ final class ViewPrefs {
     var showMenuBar = true { didSet { save("ShowMenuBar", showMenuBar) } }
     /// Closing the window keeps ReleaseSync running (in the menu bar) so scheduled checks go on.
     var keepRunning = true { didSet { save("KeepRunning", keepRunning) } }
+    /// When macOS opens ReleaseSync at login, don't show the window.
+    var startInBackground = true { didSet { save("StartInBackground", startInBackground) } }
+    /// The page ReleaseSync opens on.
+    var startPage = Page.library { didSet { save("StartPage", startPage.rawValue) } }
     var confirmRemove = true { didSet { save("ConfirmRemove", confirmRemove) } }
 
     // Updates
@@ -69,6 +86,8 @@ final class ViewPrefs {
     /// Install every update as soon as it is found (each app can also be set on its own).
     var installUpdatesAutomatically = false { didSet { save("InstallUpdatesAutomatically", installUpdatesAutomatically) } }
     var defaultPrereleases = false { didSet { save("DefaultPrereleases", defaultPrereleases) } }
+    /// Look for new versions of ReleaseSync itself.
+    var checkSelf = true { didSet { save("CheckSelf", checkSelf) } }
     var parallelChecks = 4 { didSet { save("ParallelChecks", parallelChecks) } }
 
     // Installation
@@ -93,13 +112,22 @@ final class ViewPrefs {
     var safetyHints = true { didSet { save("SafetyHints", safetyHints) } }
 
     // Appearance
-    var reduceMotion = false { didSet { save("ReduceMotion", reduceMotion) } }
+    var accentHex = ViewPrefs.accents[0] { didSet { save("AccentHex", accentHex); Theme.look.setAccent(accentHex) } }
+    var density = Density.comfortable { didSet { save("Density", density.rawValue); Theme.look.compact = density == .compact } }
+    /// How big the whole window is drawn (1 is normal).
+    var interfaceScale = 1.0 { didSet { save("InterfaceScale", interfaceScale) } }
+    var reduceMotion = false { didSet { save("ReduceMotion", reduceMotion); Theme.look.reduceMotion = reduceMotion } }
+    /// The sidebar shows icons only.
+    var sidebarCollapsed = false { didSet { save("SidebarCollapsed", sidebarCollapsed) } }
 
     // Backups
     var backupFolder = "" { didSet { save("BackupFolder", backupFolder) } }
-    /// 0 is off; otherwise a backup this often while ReleaseSync is open.
-    var backupEveryDays = 0 { didSet { save("BackupEveryDays", backupEveryDays) } }
+    /// 0 is off; otherwise a backup this often while ReleaseSync is running.
+    var backupEveryHours = 0 { didSet { save("BackupEveryHours", backupEveryHours) } }
+    /// How many backups stay in the folder; 0 keeps them all.
     var backupKeep = 10 { didSet { save("BackupKeep", backupKeep) } }
+    /// Keep dated copies of the library beside it on this Mac.
+    var keepSafetyCopies = true { didSet { save("KeepSafetyCopies", keepSafetyCopies) } }
     var lastBackup: Date? { didSet { save("LastBackup", lastBackup?.timeIntervalSince1970 ?? 0) } }
 
     /// What the installer needs from the settings (the VirusTotal key is added separately: it comes from the Keychain).
@@ -128,12 +156,16 @@ final class ViewPrefs {
         discoverMacOnly = defaults.object(forKey: "DiscoverMacOnly") as? Bool ?? true
         discoverLight = defaults.object(forKey: "DiscoverLight") as? Bool ?? false
         discoverIntroSeen = defaults.object(forKey: "DiscoverIntroSeen") as? Bool ?? false
-        checkEveryHours = [0, 1, 3, 6, 12, 24].contains(defaults.object(forKey: "CheckEveryHours") as? Int ?? 6) ? (defaults.object(forKey: "CheckEveryHours") as? Int ?? 6) : 6
+        starsUser = defaults.string(forKey: "StarsUser") ?? ""
+        // (the first Mac versions kept hours, and days for backups)
+        let minutes = defaults.object(forKey: "CheckEveryMinutes") as? Int ?? (defaults.object(forKey: "CheckEveryHours") as? Int).map { $0 * 60 } ?? 360
+        checkEveryMinutes = Self.checkIntervals.contains { $0.minutes == minutes } ? minutes : 360
         notifyOfUpdates = defaults.object(forKey: "NotifyOfUpdates") as? Bool ?? true
         syncMode = SyncConfig.Mode(rawValue: defaults.string(forKey: "SyncMode") ?? "") ?? .off
         syncFolderPath = defaults.string(forKey: "SyncFolder") ?? ""
         syncGistId = defaults.string(forKey: "SyncGistId") ?? ""
         deviceName = defaults.string(forKey: "DeviceName") ?? ""
+        gitHubLogin = defaults.string(forKey: "GitHubLogin") ?? ""
         func flag(_ k: String, _ d: Bool) -> Bool { defaults.object(forKey: k) as? Bool ?? d }
         func number(_ k: String, _ d: Int, _ range: ClosedRange<Int>) -> Int { let v = defaults.object(forKey: k) as? Int ?? d; return range.contains(v) ? v : d }
         showMenuBar = flag("ShowMenuBar", true); keepRunning = flag("KeepRunning", true); confirmRemove = flag("ConfirmRemove", true)
@@ -145,14 +177,29 @@ final class ViewPrefs {
         installFolder = defaults.string(forKey: "InstallFolder") ?? ""; downloadFolder = defaults.string(forKey: "DownloadFolder") ?? ""
         keepDownloads = flag("KeepDownloads", false); markDownloaded = flag("MarkDownloaded", true)
         verifyDownloads = flag("VerifyDownloads", true); checkProvenance = flag("CheckProvenance", true); useVirusTotal = flag("UseVirusTotal", false); safetyHints = flag("SafetyHints", true)
+        startInBackground = flag("StartInBackground", true); checkSelf = flag("CheckSelf", true); keepSafetyCopies = flag("KeepSafetyCopies", true); sidebarCollapsed = flag("SidebarCollapsed", false)
+        startPage = Page(rawValue: defaults.string(forKey: "StartPage") ?? "") ?? .library
         reduceMotion = flag("ReduceMotion", false)
-        backupFolder = defaults.string(forKey: "BackupFolder") ?? ""; backupEveryDays = [0, 1, 7].contains(defaults.object(forKey: "BackupEveryDays") as? Int ?? 0) ? (defaults.object(forKey: "BackupEveryDays") as? Int ?? 0) : 0
-        backupKeep = number("BackupKeep", 10, 1...100)
+        accentHex = defaults.string(forKey: "AccentHex").flatMap { Self.accents.contains($0) ? $0 : nil } ?? Self.accents[0]
+        density = Density(rawValue: defaults.string(forKey: "Density") ?? "") ?? .comfortable
+        interfaceScale = (defaults.object(forKey: "InterfaceScale") as? Double).flatMap { v in Self.interfaceSizes.contains { $0.scale == v } ? v : nil } ?? 1
+        backupFolder = defaults.string(forKey: "BackupFolder") ?? ""
+        let hours = defaults.object(forKey: "BackupEveryHours") as? Int ?? (defaults.object(forKey: "BackupEveryDays") as? Int).map { $0 * 24 } ?? 0
+        backupEveryHours = Self.backupIntervals.contains { $0.hours == hours } ? hours : 0
+        backupKeep = number("BackupKeep", 10, 0...100)
+        if !Self.backupKeeps.contains(where: { $0.count == backupKeep }) { backupKeep = 10 }
         lastBackup = (defaults.object(forKey: "LastBackup") as? Double).flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil }
         scanFolders = defaults.stringArray(forKey: "ScanFolders") ?? []; scanHideUnlikely = flag("ScanHideUnlikely", true)
         scanLinks = defaults.dictionary(forKey: "ScanLinks") as? [String: String] ?? [:]; scanDismissed = defaults.dictionary(forKey: "ScanDismissed") as? [String: [String]] ?? [:]
         MacAssets.Arch.override = Self.arch(preferredArch)
+        Theme.look.setAccent(accentHex); Theme.look.compact = density == .compact; Theme.look.reduceMotion = reduceMotion
         loading = false
+    }
+
+    /// One step bigger or smaller (⌘+ and ⌘-), as far as the choices go.
+    func stepInterfaceSize(_ direction: Int) {
+        let i = Self.interfaceSizes.firstIndex { $0.scale == interfaceScale } ?? 2
+        interfaceScale = Self.interfaceSizes[min(max(i + direction, 0), Self.interfaceSizes.count - 1)].scale
     }
 
     var syncConfig: SyncConfig {
@@ -161,19 +208,21 @@ final class ViewPrefs {
 
     /// Puts every preference back to how a new install has it. (The library, the token and the sync setup are not touched.)
     func resetPreferences() {
-        let keep = ["SyncMode", "SyncFolder", "SyncGistId", "DeviceName", "DeviceId", "BackupFolder", "LanPairs", "FindMyDevices", "UpdatesTold", "ScanLinks", "ScanDismissed"]
+        let keep = ["SyncMode", "SyncFolder", "SyncGistId", "DeviceName", "DeviceId", "BackupFolder", "LanPairs", "FindMyDevices", "UpdatesTold", "GitHubLogin", "SelfUpdateTold", "LastCheck", "LastBackup", "ScanLinks", "ScanDismissed"]
         for key in defaults.dictionaryRepresentation().keys where !keep.contains(key) && !key.hasPrefix("Apple") && !key.hasPrefix("NS") { defaults.removeObject(forKey: key) }
         let fresh = ViewPrefs(defaults: defaults)
         loading = true
         viewMode = fresh.viewMode; sort = fresh.sort; groupItems = fresh.groupItems; autoGroups = fresh.autoGroups; foldedSections = fresh.foldedSections; tryViewMode = fresh.tryViewMode; trySort = fresh.trySort
         tryGroup = fresh.tryGroup; appearance = fresh.appearance; discoverMode = fresh.discoverMode; discoverCategory = fresh.discoverCategory
-        discoverCompareWeek = fresh.discoverCompareWeek; discoverMacOnly = fresh.discoverMacOnly; discoverLight = fresh.discoverLight; discoverIntroSeen = fresh.discoverIntroSeen
-        checkEveryHours = fresh.checkEveryHours; notifyOfUpdates = fresh.notifyOfUpdates; showMenuBar = fresh.showMenuBar; keepRunning = fresh.keepRunning
+        discoverCompareWeek = fresh.discoverCompareWeek; discoverMacOnly = fresh.discoverMacOnly; discoverLight = fresh.discoverLight; discoverIntroSeen = fresh.discoverIntroSeen; starsUser = fresh.starsUser
+        checkEveryMinutes = fresh.checkEveryMinutes; notifyOfUpdates = fresh.notifyOfUpdates; showMenuBar = fresh.showMenuBar; keepRunning = fresh.keepRunning
         confirmRemove = fresh.confirmRemove; checkOnStart = fresh.checkOnStart; installUpdatesAutomatically = fresh.installUpdatesAutomatically
         defaultPrereleases = fresh.defaultPrereleases; parallelChecks = fresh.parallelChecks; installAfterAdding = fresh.installAfterAdding
         preferredArch = fresh.preferredArch; backupsKept = fresh.backupsKept; installFolder = fresh.installFolder; downloadFolder = fresh.downloadFolder
         keepDownloads = fresh.keepDownloads; markDownloaded = fresh.markDownloaded; verifyDownloads = fresh.verifyDownloads; checkProvenance = fresh.checkProvenance; useVirusTotal = fresh.useVirusTotal
-        safetyHints = fresh.safetyHints; reduceMotion = fresh.reduceMotion; backupEveryDays = fresh.backupEveryDays; backupKeep = fresh.backupKeep
+        safetyHints = fresh.safetyHints; reduceMotion = fresh.reduceMotion; backupEveryHours = fresh.backupEveryHours; backupKeep = fresh.backupKeep
+        accentHex = fresh.accentHex; density = fresh.density; interfaceScale = fresh.interfaceScale; sidebarCollapsed = fresh.sidebarCollapsed
+        startPage = fresh.startPage; startInBackground = fresh.startInBackground; checkSelf = fresh.checkSelf; keepSafetyCopies = fresh.keepSafetyCopies
         scanFolders = fresh.scanFolders; scanHideUnlikely = fresh.scanHideUnlikely
         loading = false
     }

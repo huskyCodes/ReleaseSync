@@ -6,7 +6,7 @@ struct UpdatesPage: View {
     @Environment(LibraryModel.self) private var model
     @Environment(InstallModel.self) private var install
     @Environment(AppActions.self) private var actions
-    @Environment(Toasts.self) private var toasts
+    @Environment(UpdateScheduler.self) private var scheduler
     @Environment(Navigator.self) private var nav
 
     var body: some View {
@@ -18,7 +18,7 @@ struct UpdatesPage: View {
                 PageHeader(title: "Updates", subtitle: "\(waiting.count) available  ·  \(actions.lastCheckText)")
                 if !waiting.isEmpty {
                     let todo = actions.updatable, working = waiting.contains { install.progress(for: $0.app.key) != nil }
-                    Button { Task { await install.updateAll(todo) } } label: { Label(working ? "Updating…" : "Update everything", systemImage: "arrow.down.circle") }
+                    Button { Task { await scheduler.updateAll() } } label: { Label(working ? "Updating…" : "Update everything", systemImage: "arrow.down.circle") }
                         .buttonStyle(PrimaryButtonStyle(height: 40)).fixedSize().disabled(working || todo.isEmpty)
                 }
             }
@@ -47,7 +47,7 @@ struct UpdatesPage: View {
             HStack(spacing: 10) {
                 if installed == 0 { Button { nav.show(.library) } label: { Label("Open your library", systemImage: "books.vertical") }.buttonStyle(PrimaryButtonStyle(height: 40)) }
                 else {
-                    Button { Task { await checkNow(model, toasts) } } label: { Label(checkText, systemImage: "arrow.clockwise") }
+                    Button { Task { await scheduler.checkNow() } } label: { Label(checkText, systemImage: "arrow.clockwise") }
                         .buttonStyle(PrimaryButtonStyle(height: 40)).disabled(model.isChecking || model.isBusy)
                 }
             }

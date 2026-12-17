@@ -145,6 +145,111 @@ final class DiscoverModelTests: XCTestCase {
         XCTAssertTrue(m.items.isEmpty); XCTAssertFalse(m.isBusy)
     }
 
+    // MARK: searching, developers and stars
+
+    /// 30 results in two pages, a developer with 31 projects (one a fork), and 3 stars.
+    func people(asked: Asked = Asked(), profile: Int = 200) -> HTTPSend {
+        { r in
+            asked.add(r.url!.path + (r.url!.query.map { "?" + $0 } ?? ""))
+            let page = URLComponents(url: r.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "page" }?.value.flatMap { Int($0) } ?? 1
+            func repo(_ name: String, fork: Bool = false) -> String { #"{"full_name":"o/\#(name)","name":"\#(name)","owner":{"login":"o"},"stargazers_count":5,"language":"Swift","fork":\#(fork)}"# }
+            switch r.url!.path {
+            case "/search/repositories": return reply(200, #"{"total_count":30,"items":["# + (page == 1 ? 0..<24 : 24..<30).map { repo("r\($0)") }.joined(separator: ",") + "]}", headers: ["x-ratelimit-resource": "search"])
+            case "/users/o": return profile == 200 ? reply(200, #"{"login":"o","name":"Olive","public_repos":31}"#) : reply(profile)
+            case "/users/o/repos": return reply(200, "[" + (page == 1 ? 0..<30 : 30..<31).map { repo("p\($0)", fork: $0 == 3) }.joined(separator: ",") + "]")
+            case "/users/o/starred": return reply(200, "[" + ["a", "b", "c"].enumerated().map { #"{"starred_at":"2026-01-0\#($0 + 1)T00:00:00Z","repo":\#(repo($1))}"# }.joined(separator: ",") + "]")
+            case "/users/empty/starred": return reply(200, "[]")
+            default: return reply(404)
+            }
+        }
+    }
+
+    func browser(asked: Asked = Asked(), profile: Int = 200, token: String? = nil, starBlobs: BlobStore? = nil) -> (DiscoverModel, ViewPrefs) {
+        let prefs = ViewPrefs(defaults: defaults())
+        prefs.discoverMode = .starred          // going back to browsing then asks for nothing
+        return (DiscoverModel(client: SourceClient(token: token, send: people(asked: asked, profile: profile), sleep: { _ in }), prefs: prefs, meter: RateMeter(), starBlobs: starBlobs), prefs)
+    }
+
+    func testASearchShowsItsResultsPageByPage() async throws {
+        let asked = Asked(), (m, _) = browser(asked: asked)
+        var wentToPage = 0
+        m.showPage = { wentToPage += 1 }
+        m.search("media player"); await m.waitUntilIdle()
+        XCTAssertEqual(m.showing, .search("media player")); XCTAssertEqual(wentToPage, 1)
+        XCTAssertEqual(m.items.count, 24); XCTAssertEqual(m.total, 30); XCTAssertTrue(m.canLoadMore)
+        m.loadMore(); await m.waitUntilIdle()
+        XCTAssertEqual(m.items.count, 30); XCTAssertFalse(m.canLoadMore)
+        XCTAssertFalse(asked.paths[0].contains("sort="), "GitHub's best match")
+        m.setSearchSort(.updated); await m.waitUntilIdle()
+        XCTAssertTrue(asked.paths.last!.contains("sort=updated")); XCTAssertEqual(m.items.count, 24)
+        m.backToBrowse()
+        XCTAssertEqual(m.showing, .browse); XCTAssertEqual(m.total, 0)
+        await m.waitUntilIdle()
+    }
+
+    func testPickingAProjectForAnAppOnThisMacIsRememberedUntilGoingBack() async throws {
+        let (m, _) = browser()
+        let app = ScannedApp(name: "Odd", path: "/Fake/Odd.app")
+        m.search("Odd", for: app); await m.waitUntilIdle()
+        XCTAssertEqual(m.choosingFor, app)
+        m.showOwner(source: "github", login: "o"); await m.waitUntilIdle()
+        XCTAssertEqual(m.choosingFor, app, "looking at the developer is part of choosing")
+        m.backToBrowse(); await m.waitUntilIdle()
+        XCTAssertNil(m.choosingFor)
+    }
+
+    func testADevelopersPageShowsWhoTheyAreAndTheirOwnProjects() async throws {
+        let (m, _) = browser()
+        m.showOwner(source: "github", login: "o"); await m.waitUntilIdle()
+        XCTAssertEqual(m.profile?.displayName, "Olive"); XCTAssertEqual(m.items.count, 29, "forks are left out"); XCTAssertTrue(m.canLoadMore)
+        m.loadMore(); await m.waitUntilIdle()
+        XCTAssertEqual(m.items.count, 30); XCTAssertFalse(m.canLoadMore)
+
+        let (hidden, _) = browser(profile: 404)
+        hidden.showOwner(source: "github", login: "o"); await hidden.waitUntilIdle()
+        XCTAssertNil(hidden.profile); XCTAssertEqual(hidden.items.count, 29, "the projects are shown even without the profile")
+
+        let (elsewhere, _) = browser()
+        var said = ""
+        elsewhere.say = { t, _ in said = t }
+        elsewhere.showOwner(source: "codeberg", login: "o")
+        XCTAssertEqual(said, "Developer pages are only available for GitHub projects."); XCTAssertEqual(elsewhere.showing, .browse)
+    }
+
+    func testStarsAreSyncedWithoutATokenKeptAndFiltered() async throws {
+        let blobs = MemoryBlobStore(), (m, prefs) = browser(starBlobs: blobs)
+        m.typingPause = .zero
+        m.load(); await m.waitUntilIdle()
+        XCTAssertTrue(m.notice?.hasPrefix("Enter your GitHub username") == true); XCTAssertNil(m.error)
+        var said: [String] = []
+        m.say = { t, _ in said.append(t) }
+        m.syncStars()
+        XCTAssertEqual(said, ["Type your GitHub username first"])
+        prefs.starsUser = "https://github.com/o"
+        m.syncStars(); await m.waitUntilIdle()
+        XCTAssertEqual(prefs.starsUser, "o"); XCTAssertEqual(m.items.map(\.repo.name), ["c", "b", "a"], "newest first"); XCTAssertNotNil(m.items[0].starredAt)
+        XCTAssertTrue(m.status.hasPrefix("3 stars  ·  synced"), m.status); XCTAssertEqual(said.last, "Synced 3 starred projects")
+        m.setStarsQuery("o/b"); await m.waitUntilIdle()
+        XCTAssertEqual(m.items.map(\.repo.name), ["b"]); XCTAssertTrue(m.status.hasPrefix("1 of 3 stars"))
+        m.setStarsQuery("zzz"); await m.waitUntilIdle()
+        XCTAssertEqual(m.notice, "Nothing matches that filter.")
+
+        let asked = Asked(), (again, p2) = browser(asked: asked, starBlobs: blobs)
+        p2.discoverMode = .starred
+        again.appeared(); await again.waitUntilIdle()
+        XCTAssertEqual(again.items.count, 3); XCTAssertEqual(p2.starsUser, "o"); XCTAssertTrue(asked.paths.isEmpty, "kept from last time")
+        p2.starsUser = "empty"
+        again.syncStars(); await again.waitUntilIdle()
+        XCTAssertEqual(again.notice, "No starred projects found for that account.")
+    }
+
+    func testRunningOutOfRequestsIsToldApartFromOtherProblems() async throws {
+        let client = SourceClient(send: { _ in reply(403, "{}", headers: ["x-ratelimit-remaining": "0", "x-ratelimit-limit": "60"]) }, sleep: { _ in })
+        let m = DiscoverModel(client: client, prefs: ViewPrefs(defaults: defaults()), meter: RateMeter())
+        m.showOwner(source: "github", login: "o"); await m.waitUntilIdle()
+        XCTAssertTrue(m.limitReached); XCTAssertNotNil(m.error); XCTAssertFalse(m.hasToken)
+    }
+
     func testDemoNeverAsksAnything() async throws {
         let asked = Asked()
         let client = SourceClient(send: { asked.add($0.url!.path); return reply(500) })
