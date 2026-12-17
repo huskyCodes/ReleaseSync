@@ -121,16 +121,16 @@ final class InstallModelTests: XCTestCase {
         let task = Task { await m.install(self.app(trust: false), info: self.info(z, tag: "v1.0")) }
         for _ in 0..<200 where m.question == nil { try await Task.sleep(for: .milliseconds(20)) }
         let q = try XCTUnwrap(m.question)
-        if case .unsigned(let findings) = q.kind { XCTAssertTrue(findings.joined().contains("isn't signed")) } else { XCTFail() }
+        if case .findings(let findings, canTrust: true) = q.kind { XCTAssertTrue(findings.joined().contains("isn't signed")) } else { XCTFail() }
         XCTAssertNil(m.installedVersion(for: "github:fake/tool"), "nothing is installed while the question is open")
-        m.answer(false)
+        m.answer(.no, to: q.id)
         await task.value
         XCTAssertNil(m.installedVersion(for: "github:fake/tool"))
         XCTAssertNil(m.question)
 
         let again = Task { await m.install(self.app(trust: false), info: self.info(z, tag: "v1.0")) }
         for _ in 0..<200 where m.question == nil { try await Task.sleep(for: .milliseconds(20)) }
-        m.answer(true)
+        m.answer(.yes, to: try XCTUnwrap(m.question).id)
         await again.value
         XCTAssertEqual(m.installedVersion(for: "github:fake/tool"), "v1.0")
     }

@@ -41,10 +41,10 @@ final class InstallSafetyTests: XCTestCase {
         let one = root.appendingPathComponent("one"), two = root.appendingPathComponent("two"), target = root.appendingPathComponent("target")
         try write("readme", "1", in: one); try write("old/gone", "1", in: one); try write("src/a", "1", in: one)
         try write("readme", "2", in: two); try write("src/a", "2", in: two); try write("notes", "theirs", in: two)
-        let first = try InstallManifest.apply(one, to: target, previous: [])
+        let first = try InstallManifest.apply(one, to: target, previous: [], before: root.appendingPathComponent("before1"))
         XCTAssertEqual(first, .init(files: ["old/gone", "readme", "src/a"], kept: 0))
         try write("notes", "mine", in: target); try write("src/mine", "mine", in: target)
-        let second = try InstallManifest.apply(two, to: target, previous: first.files)
+        let second = try InstallManifest.apply(two, to: target, previous: first.files, before: root.appendingPathComponent("before2"))
         XCTAssertEqual(second, .init(files: ["readme", "src/a"], kept: 1))
         XCTAssertEqual(read("readme", in: target), "2"); XCTAssertEqual(read("notes", in: target), "mine"); XCTAssertEqual(read("src/mine", in: target), "mine")
         XCTAssertFalse(fm.fileExists(atPath: target.appendingPathComponent("old").path), "a file that is no longer part of it goes, and its empty folder")
@@ -52,12 +52,23 @@ final class InstallSafetyTests: XCTestCase {
         XCTAssertEqual(InstallManifest.list(target), ["notes", "src/mine"])
     }
 
+    func testAFailureHalfWayPutsEverythingBack() throws {
+        let one = root.appendingPathComponent("one"), two = root.appendingPathComponent("two"), target = root.appendingPathComponent("target")
+        try write("a", "1", in: one); try write("gone", "1", in: one); try write("a", "2", in: two); try write("b/c", "2", in: two); try write("z", "2", in: two)
+        let first = try InstallManifest.apply(one, to: target, previous: [], before: root.appendingPathComponent("b1"))
+        try write("b", "a file where the new code has a folder", in: target)
+        // "b" is the person's file, so "b/c" can't go there and is left out; an unreadable file then stops the rest
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: two.appendingPathComponent("z").path)
+        XCTAssertThrowsError(try InstallManifest.apply(two, to: target, previous: first.files, before: root.appendingPathComponent("b2")))
+        XCTAssertEqual(InstallManifest.list(target), ["a", "b", "gone"]); XCTAssertEqual(read("a", in: target), "1"); XCTAssertEqual(read("gone", in: target), "1")
+    }
+
     func testNothingIsWrittenOrRemovedThroughALink() throws {
         let outside = root.appendingPathComponent("outside"), target = root.appendingPathComponent("target"), new = root.appendingPathComponent("new")
         try write("a", "precious", in: outside); try write("dir/a", "evil", in: new)
         try fm.createDirectory(at: target, withIntermediateDirectories: true)
         try fm.createSymbolicLink(at: target.appendingPathComponent("dir"), withDestinationURL: outside)
-        XCTAssertEqual(try InstallManifest.apply(new, to: target, previous: ["dir/a"]).kept, 1)
+        XCTAssertEqual(try InstallManifest.apply(new, to: target, previous: ["dir/a"], before: root.appendingPathComponent("before3")).kept, 1)
         InstallManifest.takeOut(["dir/a", "../outside/a"], of: target)
         XCTAssertEqual(read("a", in: outside), "precious")
     }
@@ -72,9 +83,6 @@ final class InstallSafetyTests: XCTestCase {
 
     func testASourceFolderIsNeverSomethingMacOSWouldOpenAsAnApp() {
         XCTAssertEqual(InstallPlanner.sourceFolderName("evil.app"), "evil.app source"); XCTAssertEqual(InstallPlanner.sourceFolderName("next.js"), "next.js")
-        let home = URL(fileURLWithPath: "/Users/someone")
-        for broad in ["/", "/Applications", "/Users/someone", "/Users/someone/Desktop", "/Volumes/Disk"] { XCTAssertTrue(InstallPlanner.isBroad(URL(fileURLWithPath: broad), home: home), broad) }
-        XCTAssertFalse(InstallPlanner.isBroad(URL(fileURLWithPath: "/Users/someone/Code/tool"), home: home))
     }
 
     func testHiddenCharactersDontDisguiseAName() { XCTAssertFalse(InstallPlanner.safeName("Foo\u{202E}gpj.app").unicodeScalars.contains("\u{202E}")) }

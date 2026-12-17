@@ -120,13 +120,6 @@ public enum InstallPlanner {
         return name + " source"
     }
 
-    /// One of the person's main folders, or a whole disk: source code gets its own folder inside it instead of being spread out in it.
-    public static func isBroad(_ folder: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
-        let path = folder.standardizedFileURL.path, home = home.standardizedFileURL.path
-        if path == "/" || path == home || (path as NSString).deletingLastPathComponent == "/Volumes" { return true }
-        return (path as NSString).deletingLastPathComponent == "/" || ["Desktop", "Documents", "Downloads", "Applications", "Library", "Movies", "Music", "Pictures", "Public", "Developer"].contains { path == home + "/" + $0 }
-    }
-
     /// Whether this Mac is too old for an app that asks for `minimum` ("14.0").
     public static func needsNewerMac(minimum: String?, mac: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> Bool {
         let want = (minimum ?? "").split(separator: ".").map { Int($0) ?? 0 }

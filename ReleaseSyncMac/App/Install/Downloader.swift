@@ -30,6 +30,7 @@ final class HTTPSDownloader: NSObject, Downloading, URLSessionDownloadDelegate, 
         let progress: @Sendable (DownloadProgress) -> Void
         let continuation: CheckedContinuation<Void, Error>
         var failure: Error?
+        var lastTold = Date.distantPast
     }
     private let lock = NSLock()
     private var jobs: [Int: Job] = [:]
@@ -59,8 +60,14 @@ final class HTTPSDownloader: NSObject, Downloading, URLSessionDownloadDelegate, 
     func text(_ url: URL, maxBytes: Int) async throws -> String {
         try checked(url)
         var request = URLRequest(url: url); request.timeoutInterval = 15
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode), data.count <= maxBytes else { throw DownloadError(message: "No checksum file.") }
+        // read as it arrives, so a file that never ends is dropped instead of filling the memory
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw DownloadError(message: "No checksum file.") }
+        var data = Data()
+        for try await byte in bytes {
+            data.append(byte)
+            if data.count > maxBytes { throw DownloadError(message: "No checksum file.") }
+        }
         return String(decoding: data, as: UTF8.self)
     }
 
@@ -74,9 +81,10 @@ final class HTTPSDownloader: NSObject, Downloading, URLSessionDownloadDelegate, 
 
     // MARK: delegate (called on the session's queue)
 
-    /// Redirects must stay on https.
+    /// Redirects must stay on https, and a request that carries the person's VirusTotal key never goes to another site.
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(request.url?.scheme == "https" ? request : nil)
+        let keyLeaves = task.originalRequest?.value(forHTTPHeaderField: "x-apikey") != nil && request.url?.host != task.originalRequest?.url?.host
+        completionHandler(request.url?.scheme == "https" && !keyLeaves ? request : nil)
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
@@ -84,7 +92,11 @@ final class HTTPSDownloader: NSObject, Downloading, URLSessionDownloadDelegate, 
             fail(downloadTask.taskIdentifier, DownloadError(message: "That file is larger than ReleaseSync will download."))
             downloadTask.cancel(); return
         }
-        lock.lock(); let job = jobs[downloadTask.taskIdentifier]; lock.unlock()
+        // about ten times a second is plenty for a progress bar
+        lock.lock()
+        let now = Date(), job = jobs[downloadTask.taskIdentifier].flatMap { now.timeIntervalSince($0.lastTold) >= 0.09 ? $0 : nil }
+        if job != nil { jobs[downloadTask.taskIdentifier]?.lastTold = now }
+        lock.unlock()
         job?.progress(DownloadProgress(done: totalBytesWritten, total: max(totalBytesExpectedToWrite, 0)))
     }
 
@@ -97,14 +109,14 @@ final class HTTPSDownloader: NSObject, Downloading, URLSessionDownloadDelegate, 
         do {
             try? FileManager.default.removeItem(at: job.destination)
             try FileManager.default.moveItem(at: location, to: job.destination)      // the file only gets its real name once it has arrived whole
-        } catch { fail(downloadTask.taskIdentifier, error) }
+        } catch { fail(downloadTask.taskIdentifier, DownloadError(message: "The download couldn't be saved: \(error.localizedDescription)")) }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         lock.lock(); let job = jobs.removeValue(forKey: task.taskIdentifier); lock.unlock()
         guard let job else { return }
         if let failure = job.failure { job.continuation.resume(throwing: failure) }
-        else if let error { job.continuation.resume(throwing: (error as? URLError)?.code == .cancelled ? CancellationError() : error) }
+        else if let error { job.continuation.resume(throwing: (error as? URLError)?.code == .cancelled ? CancellationError() : DownloadError(message: "The download failed. Check your connection and try again.")) }
         else { job.continuation.resume() }
     }
 
@@ -119,7 +131,7 @@ enum FileHash {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hasher = SHA256()
-        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
+        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty { try Task.checkCancellation(); hasher.update(data: chunk) }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }

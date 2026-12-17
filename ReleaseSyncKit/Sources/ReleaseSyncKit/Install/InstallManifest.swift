@@ -68,23 +68,37 @@ public struct InstallManifest: Sendable {
     }
 
     /// Brings `target` to the files in `source`: its files replace the ones ReleaseSync put there before (`previous`), ones that are no longer part
-    /// of it go, and everything else in the folder stays, even when the new code has a file of the same name.
-    public static func apply(_ source: URL, to target: URL, previous: [String]) throws -> Change {
-        let fm = FileManager.default, mine = Set(previous), incoming = list(source)
-        try fm.createDirectory(at: target, withIntermediateDirectories: true)
-        takeOut(previous.filter { !Set(incoming).contains($0) }, of: target)
-        var change = Change(files: [], kept: 0)
-        for path in incoming {
-            guard let to = place(path, in: target) else { change.kept += 1; continue }
-            if let there = type(to) {
-                guard mine.contains(path), there != .typeDirectory else { change.kept += 1; continue }
-                try fm.removeItem(at: to)
-            }
-            try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try fm.copyItem(at: source.appendingPathComponent(path), to: to)
-            change.files.append(path)
+    /// of it go, and everything else in the folder stays, even when the new code has a file of the same name. What was there before is copied to
+    /// `before` first, and put back when something goes wrong.
+    public static func apply(_ source: URL, to target: URL, previous: [String], before: URL) throws -> Change {
+        let fm = FileManager.default, mine = Set(previous), all = list(source)
+        func copy(_ path: String, from: URL, to: URL) throws {
+            let place = to.appendingPathComponent(path)
+            try fm.createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.copyItem(at: from.appendingPathComponent(path), to: place)
         }
-        return change
+        let there = previous.filter { path in place(path, in: target).flatMap(type).map { $0 != .typeDirectory } ?? false }
+        for path in there { try copy(path, from: target, to: before) }
+        // decided before anything changes: a file that is there and isn't ReleaseSync's is the person's
+        let incoming = all.filter { path in
+            guard let to = place(path, in: target) else { return false }
+            return type(to).map { mine.contains(path) && $0 != .typeDirectory } ?? true
+        }
+        do {
+            try fm.createDirectory(at: target, withIntermediateDirectories: true)
+            let wanted = Set(incoming)
+            takeOut(there.filter { !wanted.contains($0) }, of: target)
+            for path in incoming {
+                let to = target.appendingPathComponent(path)
+                if type(to) != nil { try fm.removeItem(at: to) }
+                try copy(path, from: source, to: target)
+            }
+        } catch {
+            takeOut(incoming, of: target)
+            for path in there { try? copy(path, from: before, to: target) }
+            throw error
+        }
+        return Change(files: incoming, kept: all.count - incoming.count)
     }
 
     /// Takes the listed files out of a folder (into `holder`, or away for good when that is nil), then the folders that are empty afterwards.
