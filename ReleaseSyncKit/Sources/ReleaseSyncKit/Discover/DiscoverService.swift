@@ -277,9 +277,7 @@ public actor DiscoverService {
             let topics = Set(r.topics.map { $0.lowercased() }), language = r.language?.lowercased() ?? ""
             let onlyMac = ["swift", "objective-c"].contains(language) || (topics.contains("macos") && topics.isDisjoint(with: ["windows", "linux"]))
             mac = res.releases.prefix(4).contains { MacAssets.looksLikeMac($0.assets) || (onlyMac && MacAssets.pick($0.assets) != nil) }
-        } catch let e as SourceError where e.rateLimited { throw e }
-        catch is CancellationError { throw CancellationError() }
-        catch { mac = false }
+        } catch let e as SourceError where !e.rateLimited && (400..<500).contains(e.status) { mac = false }      // the site says there is nothing to see; anything else is a problem of the moment
         data.macBuilds[key] = MacCheck(at: now, mac: mac)
         return mac
     }

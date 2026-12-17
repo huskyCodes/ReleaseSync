@@ -122,7 +122,12 @@ public actor ReleaseStore {
         try? await blobs.save(data)
     }
 
-    public func forget() async { entries = [:]; await save() }
+    /// The next check asks for everything in full instead of only what changed. What is known stays until then.
+    public func forget() async {
+        await load()
+        for key in entries.keys { entries[key]!.etag = nil; entries[key]!.meta?.fetched = .zero }
+        await save()
+    }
 
     // MARK: checking
 
