@@ -77,6 +77,7 @@ struct DetailDrawer: View {
                 }
                 .padding(.top, 7)
             }
+            .layoutPriority(1)          // names are only cut short when they really don't fit
             Spacer(minLength: 0)
             HStack(spacing: 0) {
                 MoreButton(app: app, size: 34, offersDetails: false)
