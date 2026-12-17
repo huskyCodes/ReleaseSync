@@ -163,9 +163,8 @@ final class UpdateScheduler {
         guard !todo.isEmpty else { toasts.show("No updates to install", .info); return }
         isUpdatingAll = true
         defer { isUpdatingAll = false }
-        await install.updateAll(todo.map { ($0.app, $0.facts.info) })
-        let left = Set(waiting.map(\.app.key)), failed = todo.filter { left.contains($0.app.key) }.count
-        toasts.show(failed == 0 ? "Updated \(todo.count) app\(todo.count == 1 ? "" : "s")" : "\(todo.count - failed) updated, \(failed) need attention", failed == 0 ? .success : .warn)
+        let summary = await install.updateAll(todo.map { ($0.app, $0.facts.info) })
+        if let text = summary.text { toasts.show(text, summary.problems.isEmpty ? .success : .warn) }
     }
 
     /// Looks for a newer ReleaseSync, if Settings says so, and tells the person once per version.

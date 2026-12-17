@@ -10,8 +10,12 @@ struct ReleaseFacts {
     let installed: String?
     /// Something is being installed or removed right now (its words, e.g. "Downloading 3 MB of 12 MB").
     let busy: String?
+    /// Where the source code of this project is or will go, for showing ("~/Code/tool"); nil is the usual place.
+    let sourceFolder: String?
 
-    init(_ app: SyncApp, _ info: AppRelease?, installed: String? = nil, busy: String? = nil) { self.app = app; self.info = info; self.installed = installed; self.busy = busy }
+    init(_ app: SyncApp, _ info: AppRelease?, installed: String? = nil, busy: String? = nil, sourceFolder: String? = nil) {
+        self.app = app; self.info = info; self.installed = installed; self.busy = busy; self.sourceFolder = sourceFolder
+    }
 
     var isInstalled: Bool { !(installed ?? "").isEmpty }
     var isSkipped: Bool { !isBlankText(app.skippedVersion) && app.skippedVersion == latestTag }
@@ -25,7 +29,15 @@ struct ReleaseFacts {
     }
 
     /// Compares two of this app's versions, using their publish dates when the tags aren't written the same way.
-    func isNewer(_ a: String, than b: String) -> Bool { VersionUtil.isNewer(a, than: b, latestDate: publishedOf(a), installedDate: publishedOf(b)) }
+    /// Two versions of source code ("main@1a2b3c4") have no order of their own: the dates say it, else whichever is the latest.
+    func isNewer(_ a: String, than b: String) -> Bool {
+        if app.trackSource {
+            func listed(_ tag: String) -> Timestamp? { info?.releases.first { $0.tag == tag }?.published }
+            if a != b, let x = listed(a), let y = listed(b) { return x > y }
+            return a != b && a == latestTag
+        }
+        return VersionUtil.isNewer(a, than: b, latestDate: publishedOf(a), installedDate: publishedOf(b))
+    }
 
     /// A newer release exists than the one installed here, and the person hasn't turned updates off or skipped it.
     var hasUpdate: Bool { isInstalled && hasRelease && !app.ignoreUpdates && !isSkipped && isNewer(latestTag, than: installed!) }
@@ -34,7 +46,7 @@ struct ReleaseFacts {
 
     /// The installed version isn't one of this app's recent releases, so the app may have updated itself past what ReleaseSync knows.
     var versionUnrecognized: Bool {
-        guard isInstalled, let releases = info?.releases, !releases.isEmpty, installed != latestTag else { return false }
+        guard isInstalled, !app.trackSource, let releases = info?.releases, !releases.isEmpty, installed != latestTag else { return false }
         return releases.allSatisfy { $0.tag != installed }
     }
 
@@ -42,16 +54,17 @@ struct ReleaseFacts {
     var hasRelease: Bool { info?.hasRelease ?? false }
     var latestTag: String { info?.latestTag ?? "" }
 
-    /// The download this Mac would use, honouring the app's saved file pattern.
-    var macAsset: AssetInfo? { MacAssets.pick(info?.assets, pattern: app.assetPattern) }
+    /// The download this Mac would use, honouring the app's saved file pattern. (Source code is one file that isn't made for any system.)
+    var macAsset: AssetInfo? { app.trackSource ? info?.assets.first : MacAssets.pick(info?.assets, pattern: app.assetPattern) }
     /// Whether the latest release has anything that installs on this Mac. Nil until the releases are known.
-    var hasMacBuild: Bool? { hasRelease ? MacAssets.looksLikeMac(info?.assets) : nil }
+    var hasMacBuild: Bool? { hasRelease ? (app.trackSource || MacAssets.looksLikeMac(info?.assets)) : nil }
 
     var statusText: String {
         if busy != nil { return "Working…" }
-        if hasUpdate { return "Update available" }
+        if hasUpdate { return app.trackSource ? "New source code" : "Update available" }
         if updateIgnored { return isSkipped ? "Skipped \(latestTag)" : "Update ignored" }
-        if isInstalled { return hasRelease ? "Up to date" : "Installed" }
+        if info?.repoMissing == true { return "Project not found" }
+        if isInstalled { return !hasRelease ? "Installed" : app.trackSource ? "Latest source" : "Up to date" }
         if !checked { return "Not checked yet" }
         if !hasRelease { return (info?.lastError ?? "").hasPrefix("No ") ? "No releases" : "Check failed" }
         return hasMacBuild == false ? "No Mac build" : "Not installed"
@@ -61,6 +74,7 @@ struct ReleaseFacts {
         if busy != nil { return .accent }
         if hasUpdate { return .accent }
         if updateIgnored { return .warn }
+        if info?.repoMissing == true { return .danger }
         if isInstalled { return .success }
         if !checked { return .neutral }
         if !hasRelease { return (info?.lastError ?? "").hasPrefix("No ") ? .neutral : .danger }
@@ -78,8 +92,8 @@ struct ReleaseFacts {
     /// What the main button on a card says, or nil when there is nothing to press (no download for this Mac, or nothing newer).
     var actionText: String? {
         if busy != nil { return nil }
-        if hasUpdate { return macAsset == nil ? nil : "Update" }
-        if !isInstalled && hasRelease { return macAsset == nil ? nil : "Install" }
+        if hasUpdate { return macAsset == nil ? nil : app.trackSource ? "Update source" : "Update" }
+        if !isInstalled && hasRelease { return macAsset == nil ? nil : app.trackSource ? "Download source" : "Install" }
         return nil
     }
 
@@ -108,5 +122,40 @@ struct ReleaseFacts {
         if !isBlankText(app.note) { return app.note! }
         if !app.tagList.isEmpty { return app.tagList.joined(separator: " · ") }
         return RepoLinks.sourceName(app.source)
+    }
+
+    // MARK: the words of the details (an app that follows its source code has nothing to open or install, so every label says it is source code)
+
+    var launchText: String { app.trackSource ? "Open folder" : "Open" }
+    var reinstallText: String { app.trackSource ? "Download source again" : "Reinstall" }
+    var latestLabel: String { app.trackSource ? "Latest commit" : "Latest release" }
+    var releasedLabel: String { app.trackSource ? "Committed" : "Released" }
+    var releasePageText: String { app.trackSource ? "View this commit" : "Full release page" }
+    var publishedLine: String? { info?.latestPublished.map { "\(releasedLabel) \($0.friendlyAgo)" } }
+
+    /// A project with no releases at all, which could still be followed through its source code.
+    var canFollowSource: Bool { !app.trackSource && !hasRelease && (error ?? "").hasPrefix("No releases") }
+
+    /// What following source code means, said plainly.
+    var sourceNoteText: String {
+        let branch = latestTag.split(separator: "@").first.map(String.init) ?? "main"
+        return "This follows the project's source code on its \(branch) branch, not a release. Each update downloads the code exactly as published into "
+            + (sourceFolder ?? "its own folder in ReleaseSync Source") + ". There's no app to open and nothing is built for you, so Open folder shows the files. Your own files in that folder are kept."
+    }
+
+    /// The releases between the installed version and the latest one, newest first.
+    private var newerReleases: [ReleaseSummary] {
+        guard hasUpdate, let installed else { return [] }
+        return (info?.releases ?? []).filter { (app.includePrereleases || app.trackSource || !$0.prerelease) && !VersionUtil.isOneOff($0.tag) && isNewer($0.tag, than: installed) }
+    }
+
+    var notesHeader: String { newerReleases.count > 1 ? "WHAT'S NEW SINCE YOUR VERSION" : "WHAT'S NEW" }
+
+    /// The latest notes; when behind by several versions, the notes of each of them, newest first.
+    var notesText: String {
+        func plain(_ notes: String?, _ max: Int) -> String { let t = Fmt.stripMarkdown(notes, max: max); return t.isEmpty ? "No release notes were provided." : t }
+        let newer = newerReleases.prefix(12)
+        guard newer.count > 1 else { return plain(info?.latestNotes, 2500) }
+        return newer.map { r in r.tag + (r.published.map { "  ·  " + $0.friendlyAgo } ?? "") + "\n" + plain(r.notes, 1500) }.joined(separator: "\n\n────────\n\n")
     }
 }

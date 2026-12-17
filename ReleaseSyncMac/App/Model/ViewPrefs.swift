@@ -106,6 +106,8 @@ final class ViewPrefs {
 
     // Security
     var verifyDownloads = true { didSet { save("VerifyDownloads", verifyDownloads) } }
+    /// Ask GitHub whether it has a record of where a download was built.
+    var checkProvenance = true { didSet { save("CheckProvenance", checkProvenance) } }
     var useVirusTotal = false { didSet { save("UseVirusTotal", useVirusTotal) } }
     var safetyHints = true { didSet { save("SafetyHints", safetyHints) } }
 
@@ -132,7 +134,7 @@ final class ViewPrefs {
     func installerSettings() -> InstallerSettings {
         InstallerSettings(applicationsFolder: installFolder.isEmpty ? nil : URL(fileURLWithPath: installFolder, isDirectory: true),
                           downloadsFolder: downloadFolder.isEmpty ? nil : URL(fileURLWithPath: downloadFolder, isDirectory: true),
-                          keepDownloads: keepDownloads, markDownloaded: markDownloaded, backupsKept: backupsKept, verify: verifyDownloads, virusTotalKey: nil)
+                          keepDownloads: keepDownloads, markDownloaded: markDownloaded, backupsKept: backupsKept, verify: verifyDownloads, virusTotalKey: nil, checkProvenance: checkProvenance)
     }
 
     static func arch(_ name: String) -> MacAssets.Arch? { name == "arm64" ? .arm64 : (name == "x64" ? .x64 : nil) }
@@ -174,7 +176,7 @@ final class ViewPrefs {
         backupsKept = number("BackupsKept", 2, 0...5)
         installFolder = defaults.string(forKey: "InstallFolder") ?? ""; downloadFolder = defaults.string(forKey: "DownloadFolder") ?? ""
         keepDownloads = flag("KeepDownloads", false); markDownloaded = flag("MarkDownloaded", true)
-        verifyDownloads = flag("VerifyDownloads", true); useVirusTotal = flag("UseVirusTotal", false); safetyHints = flag("SafetyHints", true)
+        verifyDownloads = flag("VerifyDownloads", true); checkProvenance = flag("CheckProvenance", true); useVirusTotal = flag("UseVirusTotal", false); safetyHints = flag("SafetyHints", true)
         startInBackground = flag("StartInBackground", true); checkSelf = flag("CheckSelf", true); keepSafetyCopies = flag("KeepSafetyCopies", true); sidebarCollapsed = flag("SidebarCollapsed", false)
         startPage = Page(rawValue: defaults.string(forKey: "StartPage") ?? "") ?? .library
         reduceMotion = flag("ReduceMotion", false)
@@ -217,7 +219,7 @@ final class ViewPrefs {
         confirmRemove = fresh.confirmRemove; checkOnStart = fresh.checkOnStart; installUpdatesAutomatically = fresh.installUpdatesAutomatically
         defaultPrereleases = fresh.defaultPrereleases; parallelChecks = fresh.parallelChecks; installAfterAdding = fresh.installAfterAdding
         preferredArch = fresh.preferredArch; backupsKept = fresh.backupsKept; installFolder = fresh.installFolder; downloadFolder = fresh.downloadFolder
-        keepDownloads = fresh.keepDownloads; markDownloaded = fresh.markDownloaded; verifyDownloads = fresh.verifyDownloads; useVirusTotal = fresh.useVirusTotal
+        keepDownloads = fresh.keepDownloads; markDownloaded = fresh.markDownloaded; verifyDownloads = fresh.verifyDownloads; checkProvenance = fresh.checkProvenance; useVirusTotal = fresh.useVirusTotal
         safetyHints = fresh.safetyHints; reduceMotion = fresh.reduceMotion; backupEveryHours = fresh.backupEveryHours; backupKeep = fresh.backupKeep
         accentHex = fresh.accentHex; density = fresh.density; interfaceScale = fresh.interfaceScale; sidebarCollapsed = fresh.sidebarCollapsed
         startPage = fresh.startPage; startInBackground = fresh.startInBackground; checkSelf = fresh.checkSelf; keepSafetyCopies = fresh.keepSafetyCopies

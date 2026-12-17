@@ -65,6 +65,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             settings: { [weak self] in self?.models.nav.show(.settings); self?.showWindow() }))
         self.menuBar = menuBar
         watch({ [models] in MenuBarState(shown: models.prefs.showMenuBar, updates: models.scheduler.waiting.count) }) { menuBar.show($0.shown, updates: $0.updates) }
+        // an install may have something to ask while the window is closed
+        watch({ [models] in models.install.question?.id }) { [weak self] in if $0 != nil { self?.showWindow() } }
         followAppearance()
     }
 

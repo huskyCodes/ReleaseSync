@@ -1,7 +1,7 @@
 import Foundation
 
 /// Which of a release's downloads installs on a Mac. The Mac counterpart of `AssetPicker` in ReleaseSync.Core (which knows Windows files).
-/// Understands `.dmg`, `.pkg` and `.zip`; knows Apple silicon from Intel; and skips builds for other systems, source code and checksums.
+/// Understands `.dmg`, `.pkg`, `.zip` and compressed `.tar` files; knows Apple silicon from Intel; and skips builds for other systems, source code and checksums.
 public enum MacAssets {
     public enum Arch: String, Sendable { case arm64, x64
         /// The person's choice of build when they don't want the one that matches this Mac (nil: match this Mac). Set once from settings.
@@ -18,9 +18,9 @@ public enum MacAssets {
         }
     }
 
-    public enum Kind: String, Sendable { case dmg, pkg, zip, unknown }
+    public enum Kind: String, Sendable { case dmg, pkg, zip, tar, unknown }
 
-    private static let installExtensions = [".dmg", ".pkg", ".zip"]
+    private static let tarExtensions = [".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz", ".tbz2"]
     private static let otherSystems: Set<String> = ["linux", "windows", "win", "win32", "win64", "msvc", "w64", "android", "ios", "freebsd", "ubuntu", "debian", "fedora", "appimage", "deb", "rpm", "snap", "flatpak", "wasm", "exe", "msi", "musl", "gnu"]
     private static let macTokens: Set<String> = ["mac", "macos", "osx", "darwin", "apple", "macosx"]
     private static let junk = ["symbols", "debug", "source", "sbom", "checksum", "docs", "-src", "_src", ".src", "unins", "dsym"]
@@ -30,6 +30,7 @@ public enum MacAssets {
         if n.hasSuffix(".dmg") { return .dmg }
         if n.hasSuffix(".pkg") { return .pkg }
         if n.hasSuffix(".zip") { return .zip }
+        if tarExtensions.contains(where: n.hasSuffix) { return .tar }
         return .unknown
     }
 
@@ -50,16 +51,29 @@ public enum MacAssets {
         return .unspecified
     }
 
+    private static let named: [(String, Int)] = [("tahoe", 26), ("sequoia", 15), ("sonoma", 14), ("ventura", 13), ("monterey", 12), ("big-sur", 11), ("bigsur", 11), ("big_sur", 11), ("catalina", 10), ("mojave", 10)]
+    private static let numbered = try! NSRegularExpression(pattern: #"(?:macos|macosx|osx|mac)[ ._-]?(1[0-9]|2[0-9])(?![0-9])"#)
+
+    /// The macOS version a file name asks for ("App-macOS14.dmg", "App-sonoma.zip"), or nil.
+    static func systemNamed(in name: String) -> Int? {
+        let n = name.lowercased()
+        if let m = numbered.firstMatch(in: n, range: NSRange(n.startIndex..., in: n)), let r = Range(m.range(at: 1), in: n) { return Int(n[r]) }
+        return named.first { n.contains($0.0) }?.1
+    }
+
     /// How well a download suits this Mac; nil when it can't be used (not a Mac package, for another system, source code, a build that can't run here).
-    static func score(_ a: AssetInfo, arch: Arch) -> Int? {
+    static func score(_ a: AssetInfo, arch: Arch, system: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion) -> Int? {
         let name = a.name.lowercased()
-        guard installExtensions.contains(where: { name.hasSuffix($0) }), a.state != "uploading" else { return nil }
+        guard kind(of: name) != .unknown, a.state != "uploading" else { return nil }
         if junk.contains(where: { name.contains($0) }) { return nil }
         let t = tokens(a.name)
         let k = kind(of: a.name)
         var score = 0
         if t.contains(where: otherSystems.contains) { score -= 200 }          // a zip for Linux or Windows
-        let mac = t.contains(where: macTokens.contains)
+        // "App.app.zip" can only be a Mac app
+        let mac = t.contains(where: macTokens.contains) || name.contains(".app.")
+        // most .tar files are source code, builds for Linux or command-line tools ("tool-darwin-arm64.tar.gz"), with no app in them
+        if k == .tar && (!mac || (t.contains("darwin") && !name.contains(".app."))) { return nil }
         if mac { score += 30 }
 
         switch (build(of: a.name, t), arch) {
@@ -73,8 +87,11 @@ public enum MacAssets {
         case .dmg: score += 25
         case .pkg: score += 15
         case .zip: score += mac ? 10 : 0
+        case .tar: score += 5
         case .unknown: break
         }
+        // the build for the newest macOS this Mac can run; one that asks for a newer macOS comes after everything else
+        if let wanted = systemNamed(in: name) { score += wanted > system ? -90 : wanted - 10 }
         return score
     }
 
@@ -84,7 +101,7 @@ public enum MacAssets {
         (assets ?? []).contains { a in
             guard let s = score(a, arch: arch), s > -100 else { return false }
             let k = kind(of: a.name)
-            return k == .dmg || k == .pkg || tokens(a.name).contains(where: macTokens.contains)
+            return k == .dmg || k == .pkg || k == .tar || a.name.lowercased().contains(".app.") || tokens(a.name).contains(where: macTokens.contains)
         }
     }
 

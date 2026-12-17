@@ -58,4 +58,20 @@ final class MacAssetsTests: XCTestCase {
     func testKinds() {
         XCTAssertEqual(MacAssets.kind(of: "A.DMG"), .dmg); XCTAssertEqual(MacAssets.kind(of: "a.pkg"), .pkg); XCTAssertEqual(MacAssets.kind(of: "a.zip"), .zip); XCTAssertEqual(MacAssets.kind(of: "a.exe"), .unknown)
     }
+
+    func testCompressedTarFilesCountOnlyWhenTheySayTheyHoldAMacApp() {
+        XCTAssertEqual(MacAssets.kind(of: "Foo.app.tar.gz"), .tar); XCTAssertEqual(MacAssets.kind(of: "Foo.TXZ"), .tar); XCTAssertEqual(MacAssets.kind(of: "Foo.app.zip"), .zip)
+        XCTAssertEqual(MacAssets.pick(assets("Foo_aarch64.app.tar.gz", "foo-linux-x64.tar.gz"), arch: .arm64)?.name, "Foo_aarch64.app.tar.gz")
+        XCTAssertNil(MacAssets.pick(assets("foo-1.0.tar.gz", "foo-aarch64-apple-darwin.tar.gz", "foo-darwin-arm64.tar.xz"), arch: .arm64), "source code and command-line tools")
+        XCTAssertEqual(MacAssets.pick(assets("Foo-macos.tar.gz", "Foo-macos.zip", "Foo-macos.dmg"), arch: .arm64)?.name, "Foo-macos.dmg")
+        XCTAssertTrue(MacAssets.looksLikeMac(assets("Foo.app.zip"))); XCTAssertTrue(MacAssets.looksLikeMac(assets("Foo-macos.tar.xz")))
+    }
+
+    func testTheBuildForThisMacOSIsChosen() {
+        func best(_ names: [String], system: Int) -> String? { names.compactMap { n in MacAssets.score(AssetInfo(name: n, url: "x"), arch: .arm64, system: system).map { (n, $0) } }.max { $0.1 < $1.1 }?.0 }
+        let list = ["App-macOS11.dmg", "App-macOS14.dmg", "App-macOS26.dmg"]
+        XCTAssertEqual(best(list, system: 15), "App-macOS14.dmg"); XCTAssertEqual(best(list, system: 26), "App-macOS26.dmg"); XCTAssertEqual(best(list, system: 12), "App-macOS11.dmg")
+        XCTAssertEqual(best(["App-sonoma.zip", "App-ventura.zip"], system: 13), "App-ventura.zip")
+        XCTAssertEqual(MacAssets.systemNamed(in: "Tool-mac-arm64.dmg"), nil); XCTAssertEqual(MacAssets.systemNamed(in: "Tool_macos_13.5_x64.dmg"), 13)
+    }
 }

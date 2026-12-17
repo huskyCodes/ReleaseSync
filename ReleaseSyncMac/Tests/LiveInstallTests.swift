@@ -20,12 +20,12 @@ final class LiveInstallTests: XCTestCase {
                                      store: InstallStore(url: root.appendingPathComponent("installs.json")))
         installer.settings = { InstallerSettings(markDownloaded: false) }
         let request = MacInstaller.Request(key: "github:rxhanson/rectangle", repo: "Rectangle", displayName: nil, tag: release.tag, asset: asset, siblings: release.assets, unattended: true)
-        let result = try await installer.install(request, progress: { _ in }, confirm: { _ in false })
+        let result = try await installer.install(request, progress: { _ in }, ask: { _ in .no })
         let record = try XCTUnwrap(result.record)
         print("LIVE: installed \(record.bundlePath) version \(record.bundleVersion ?? "?") notarized=\(String(describing: record.notarized)) signer=\(record.signer ?? "?") summary=\(result.assessment?.summary ?? "?")")
         XCTAssertTrue(FileManager.default.fileExists(atPath: record.bundlePath))
         XCTAssertEqual(result.assessment?.signature, .signed)
         XCTAssertEqual(result.assessment?.notarized, true)
-        try await installer.uninstall(record)       // moves the temporary copy to the Trash
+        try await installer.uninstall(record, title: "Rectangle")       // moves the temporary copy to the Trash
     }
 }

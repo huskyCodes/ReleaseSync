@@ -31,6 +31,10 @@ struct AppModels {
             if await MainActor.run(body: { prefs.useVirusTotal }) { chosen.virusTotalKey = try? await Task.detached { try keychain.read(SecretTarget.virusTotalKey) }.value }
             return chosen
         }
+        installer.buildRecords = { [library] owner, repo, sha in
+            await library.prepareClient()
+            return await client.attestations(owner: owner, repo: repo, sha256: sha)
+        }
         let discover = DiscoverModel(client: client, prefs: prefs, meter: meter, blobs: EncryptedFileBlobStore(url: EncryptedFileBlobStore.defaultURL("discover.cache"), secrets: keychain),
                                      starBlobs: EncryptedFileBlobStore(url: EncryptedFileBlobStore.defaultURL("stars.cache"), secrets: keychain))
         let models = AppModels(prefs: prefs, library: library, install: InstallModel(installer: installer, log: activity, toasts: toasts), discover: discover, scan: ScanModel(),
@@ -78,6 +82,11 @@ struct AppModels {
         library.syncConfig = { prefs.syncConfig }
         library.checkConcurrency = { prefs.parallelChecks }
         library.thisDevice = DeviceIdentity.make(name: prefs.deviceName.isEmpty ? Host.current().localizedName : prefs.deviceName)
+        install.trustUnsigned = { [library] key in await library.edit { LibraryEdits.setTrustUnsigned(key, true, in: &$0, now: $1) } }
+        install.releaseFiles = { [library] key, tag in
+            let info = library.releases[key], listed = info?.releases.first { $0.tag == tag }?.assets ?? []
+            return listed.isEmpty && tag == info?.latestTag ? info?.assets ?? [] : listed
+        }
         library.store.automaticCopies = { [defaults = prefs.defaults] in defaults.object(forKey: "KeepSafetyCopies") as? Bool ?? true }     // (asked for from any thread)
         add.installAfterAdding = { prefs.installAfterAdding }
         add.newAppsIncludePrereleases = { prefs.defaultPrereleases }

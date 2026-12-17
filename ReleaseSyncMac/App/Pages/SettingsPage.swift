@@ -422,6 +422,8 @@ private struct SecuritySettings: View {
         SettingsRows {
             SwitchRow(title: "Verify checksums and signatures", detail: "Compares each file with the checksum the project publishes, and checks the app's code signature with macOS. Good: catches corrupted or tampered files, and apps that aren't signed or notarized ask you first. Cost: almost none.", isOn: $prefs.verifyDownloads)
             SettingsDivider()
+            SwitchRow(title: "Check build provenance (GitHub)", detail: "For projects that publish it, confirms the file was built from the project's own source code. Good: spots files that didn't come from the real project. Cost: only a minority of projects publish this, so most downloads simply show nothing. That's normal, not a warning.", isOn: $prefs.checkProvenance)
+            SettingsDivider()
             SwitchRow(title: "Look files up on VirusTotal", detail: "Shows how many of about 70 antivirus engines flag the file. Good: a second opinion from many scanners. Cost: needs a free VirusTotal key; it sends only the file's fingerprint (never the file) to a third party; free keys allow about 4 lookups a minute; brand-new releases are often unknown to it. Off by default.", isOn: $prefs.useVirusTotal)
             SettingsDivider()
             SwitchRow(title: "Safety hints when adding", detail: "Shows plain-language context: how old the project is, how widely used, who publishes it. Good: quick context before you add something unfamiliar. Cost: none, but a young or small project isn't automatically unsafe; they're hints, not verdicts.", isOn: $prefs.safetyHints)

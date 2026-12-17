@@ -248,7 +248,7 @@ final class AddModel {
         guard case .preview(let p) = stage, let release = p.release, let asset = p.chosen else { return }
         var app = SyncApp()
         app.key = p.key; app.source = p.info.source; app.owner = p.info.ownerLogin; app.repo = p.info.name
-        await install.downloadOnly(app, tag: release.tag, asset: asset)
+        await install.downloadOnly(app, tag: release.tag, asset: asset, files: release.assets)
     }
 
     // MARK: adding
