@@ -52,6 +52,8 @@ final class ProjectLookupTests: XCTestCase {
         XCTAssertEqual(ExistingCopy.find(info("someone", "tool"), downloads: [AssetInfo(name: "Tool-2.1.0-arm64.dmg", url: "")], among: all), tool, "by the end of its bundle id")
         XCTAssertNil(ExistingCopy.find(info("someone", "desktop"), downloads: [], among: all), "a word that names nothing matches nothing")
         XCTAssertNil(ExistingCopy.find(info("someone", "altitude"), downloads: [], among: all))
+        let renamed = ScannedApp(name: "Our own name for it", bundleId: "eu.exelban.Stats", path: "/Applications/X.app")
+        XCTAssertEqual(ExistingCopy.find(info("exelban", "stats"), downloads: [], among: [renamed]), renamed, "a well-known app is known by its bundle id")
     }
 
     // MARK: stars

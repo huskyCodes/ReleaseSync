@@ -27,12 +27,13 @@ public enum ExistingCopy {
         return out
     }
 
-    /// The app among `apps` that is this project's, or nil. An update address naming the project settles it; otherwise the app's name or the end
+    /// The app among `apps` that is this project's, or nil. An update address (or, as in Scan Mac, the app's own files, the list of
+    /// well-known apps or Homebrew's data) naming the project settles it; otherwise the app's name or the end
     /// of its bundle id has to be the project's name. An app whose update address names another project is never taken for this one.
     public static func find(_ info: RepoInfo, downloads: [AssetInfo], among apps: [ScannedApp]) -> ScannedApp? {
         let key = SyncApp.makeKey(source: info.source, owner: info.ownerLogin, repo: info.name)
         func feedKey(_ a: ScannedApp) -> String? { AppMatcher.repo(inFeed: a.updateFeed).map { SyncApp.makeKey(source: $0.source, owner: $0.owner, repo: $0.repo) } }
-        if let sure = apps.first(where: { feedKey($0) == key }) { return sure }
+        if let sure = apps.first(where: { feedKey($0) == key }) ?? apps.first(where: { AppMatcher.project(of: $0)?.ref.key == key }) { return sure }
         let names = names(info, downloads: downloads)
         let rest = apps.filter { feedKey($0) == nil }
         func fileName(_ a: ScannedApp) -> String { norm((((a.path as NSString).lastPathComponent) as NSString).deletingPathExtension) }
