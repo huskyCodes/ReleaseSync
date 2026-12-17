@@ -273,7 +273,10 @@ public actor DiscoverService {
         let mac: Bool
         do {
             let res = try await client.releases(source: r.source, owner: r.ownerLogin, repo: r.name, etag: nil)
-            mac = res.releases.prefix(4).contains { MacAssets.looksLikeMac($0.assets) }
+            // a project that only makes Mac apps often doesn't say so in its file names ("App-1.0.zip")
+            let topics = Set(r.topics.map { $0.lowercased() }), language = r.language?.lowercased() ?? ""
+            let onlyMac = ["swift", "objective-c"].contains(language) || (topics.contains("macos") && topics.isDisjoint(with: ["windows", "linux"]))
+            mac = res.releases.prefix(4).contains { MacAssets.looksLikeMac($0.assets) || (onlyMac && MacAssets.pick($0.assets) != nil) }
         } catch let e as SourceError where e.rateLimited { throw e }
         catch is CancellationError { throw CancellationError() }
         catch { mac = false }

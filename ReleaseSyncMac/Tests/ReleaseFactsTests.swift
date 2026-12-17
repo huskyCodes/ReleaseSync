@@ -28,6 +28,11 @@ final class ReleaseFactsTests: XCTestCase {
         XCTAssertEqual(f.macAsset?.name, "Tool-1.0-universal.dmg")
     }
 
+    func testWhatCanBeInstalledIsNeverCalledNoMacBuild() {
+        let f = ReleaseFacts(app(), info(assets: ["Tool-1.0.zip"]))
+        XCTAssertNotNil(f.macAsset); XCTAssertEqual(f.hasMacBuild, true); XCTAssertEqual(f.statusText, "Not installed")
+    }
+
     func testAWindowsOnlyProjectSaysSo() {
         let f = ReleaseFacts(app(), info(assets: ["Tool-1.0-setup.exe", "Tool-1.0-linux.AppImage"]))
         XCTAssertEqual(f.statusText, "No Mac build"); XCTAssertEqual(f.versionText, "v1.0"); XCTAssertEqual(f.hasMacBuild, false); XCTAssertNil(f.macAsset)

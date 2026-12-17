@@ -40,6 +40,7 @@ final class MacAssetsTests: XCTestCase {
         XCTAssertTrue(MacAssets.looksLikeMac(assets("App.pkg")))
         XCTAssertFalse(MacAssets.looksLikeMac(assets("App-arm64.dmg"), arch: .x64))
         XCTAssertFalse(MacAssets.looksLikeMac(nil))
+        XCTAssertNil(MacAssets.pick(assets("Library.xcframework.zip")), "for programmers, not an app")
     }
 
     func testAFileStillUploadingIsSkipped() {

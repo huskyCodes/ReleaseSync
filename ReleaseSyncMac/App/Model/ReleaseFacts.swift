@@ -56,8 +56,8 @@ struct ReleaseFacts {
 
     /// The download this Mac would use, honouring the app's saved file pattern. (Source code is one file that isn't made for any system.)
     var macAsset: AssetInfo? { app.trackSource ? info?.assets.first : MacAssets.pick(info?.assets, pattern: app.assetPattern) }
-    /// Whether the latest release has anything that installs on this Mac. Nil until the releases are known.
-    var hasMacBuild: Bool? { hasRelease ? (app.trackSource || MacAssets.looksLikeMac(info?.assets)) : nil }
+    /// Whether the latest release has anything that installs on this Mac (the same question Install answers). Nil until the releases are known.
+    var hasMacBuild: Bool? { hasRelease ? macAsset != nil || app.trackSource : nil }
 
     var statusText: String {
         if busy != nil { return "Working…" }

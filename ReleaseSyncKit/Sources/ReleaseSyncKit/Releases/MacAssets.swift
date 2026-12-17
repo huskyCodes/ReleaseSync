@@ -23,7 +23,7 @@ public enum MacAssets {
     private static let tarExtensions = [".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz", ".tbz2"]
     private static let otherSystems: Set<String> = ["linux", "windows", "win", "win32", "win64", "msvc", "w64", "android", "ios", "freebsd", "ubuntu", "debian", "fedora", "appimage", "deb", "rpm", "snap", "flatpak", "wasm", "exe", "msi", "musl", "gnu"]
     private static let macTokens: Set<String> = ["mac", "macos", "osx", "darwin", "apple", "macosx"]
-    private static let junk = ["symbols", "debug", "source", "sbom", "checksum", "docs", "-src", "_src", ".src", "unins", "dsym"]
+    private static let junk = ["symbols", "debug", "source", "sbom", "checksum", "docs", "-src", "_src", ".src", "unins", "dsym", "xcframework", "artifactbundle"]
 
     public static func kind(of name: String) -> Kind {
         let n = name.lowercased()

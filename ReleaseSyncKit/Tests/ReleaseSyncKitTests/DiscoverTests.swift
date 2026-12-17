@@ -190,6 +190,16 @@ final class DiscoverServiceTests: XCTestCase {
         XCTAssertEqual(asked.paths.count, n + 1, "asked again after three days")
     }
 
+    func testAProjectOnlyForTheMacNeedNotSaySoInItsFileNames() async throws {
+        let w = FakeWeb(); w.answer = { _ in reply(200, #"[{"tag_name":"v1","assets":[{"name":"App-1.0.zip","browser_download_url":"https://example.test/App-1.0.zip"}]}]"#) }
+        func check(_ language: String?, _ topics: [String]) async throws -> Bool {
+            var r = RepoInfo(); r.fullName = "o/a"; r.name = "a"; r.ownerLogin = "o"; r.language = language; r.topics = topics
+            return try await service(w, clock: Clock(start)).hasMacBuild(r)
+        }
+        let swift = try await check("Swift", []), topic = try await check("C++", ["macos"]), both = try await check("C++", ["macos", "windows"]), neither = try await check("C#", [])
+        XCTAssertTrue(swift); XCTAssertTrue(topic); XCTAssertFalse(both); XCTAssertFalse(neither)
+    }
+
     func testRateLimitedMacChecksStopInsteadOfHidingProjects() async throws {
         let w = FakeWeb(); w.answer = { _ in reply(403, "{}", headers: ["x-ratelimit-remaining": "0"]) }
         var r = RepoInfo(); r.fullName = "o/a"; r.name = "a"; r.ownerLogin = "o"
