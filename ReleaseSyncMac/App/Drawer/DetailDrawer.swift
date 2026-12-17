@@ -102,10 +102,10 @@ struct DetailDrawer: View {
             let checking = actions.checking.contains(app.key)
             ChipFlow(spacing: 8) {
                 if facts.actionText != nil { AppActionButton(app: app, facts: facts, height: 38) }
-                if facts.isInstalled && install.canOpen(app) { Button(facts.openText) { actions.open(app) }.buttonStyle(OutlineButtonStyle(height: 38)) }
+                if facts.isInstalled && install.canOpen(app) { Button(facts.launchText) { actions.open(app) }.buttonStyle(OutlineButtonStyle(height: 38)) }
                 if facts.hasUpdate { Button("Skip this version") { Task { await actions.toggleSkip(app) } }.buttonStyle(OutlineButtonStyle(height: 38)).help("Skip \(facts.latestTag). A newer one will still be offered.") }
                 if facts.isSkipped { Button("Stop skipping") { Task { await actions.toggleSkip(app) } }.buttonStyle(OutlineButtonStyle(height: 38)) }
-                if !facts.hasUpdate && actions.canReinstall(app) { Button(facts.againText) { actions.askReinstall(app) }.buttonStyle(OutlineButtonStyle(height: 38)) }
+                if !facts.hasUpdate && actions.canReinstall(app) { Button(facts.reinstallText) { actions.askReinstall(app) }.buttonStyle(OutlineButtonStyle(height: 38)) }
                 Button { Task { await actions.check(app) } } label: {
                     HStack(spacing: 8) {
                         if checking { ProgressView().controlSize(.mini) } else { Image(systemName: "arrow.clockwise").font(.system(size: 12, weight: .medium)) }
@@ -118,13 +118,13 @@ struct DetailDrawer: View {
     }
 
     @ViewBuilder private func remarks(_ app: SyncApp, _ facts: ReleaseFacts) -> some View {
-        if app.trackSource { DrawerNote(text: facts.sourceWords(folder: install.customFolder(for: app.key)), symbol: "chevron.left.forwardslash.chevron.right") }
+        if app.trackSource { DrawerNote(text: facts.sourceNoteText, symbol: "chevron.left.forwardslash.chevron.right") }
         if let d = facts.description { Text(d).font(.system(size: 13)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true).textSelection(.enabled).padding(.bottom, 18) }
         if let error = facts.error {
             DrawerNote(text: error, symbol: "exclamationmark.triangle.fill", isProblem: true) {
                 // a project that moved, or one with no releases at all: the fix is one click away
                 if facts.info?.repoMissing == true { Button("Change repository…") { actions.changeRepository(app) }.buttonStyle(SoftButtonStyle()) }
-                if facts.couldFollowSource { Button("Follow source code instead") { Task { await actions.toggleSource(app) } }.buttonStyle(SoftButtonStyle()).disabled(actions.checking.contains(app.key)) }
+                if facts.canFollowSource { Button("Follow source code instead") { Task { await actions.toggleSource(app) } }.buttonStyle(SoftButtonStyle()).disabled(actions.checking.contains(app.key)) }
             }
         }
         if let why = facts.noInstallableFileText { DrawerNote(text: why) }
@@ -136,8 +136,8 @@ struct DetailDrawer: View {
         DrawerLabel("VERSION").padding(.bottom, 8)
         VStack(spacing: 0) {
             row("Installed", facts.isInstalled ? facts.installed! : "Not installed")
-            row(facts.latestWord, facts.hasRelease ? facts.latestTag + (facts.info?.latestPrerelease == true ? "  (pre-release)" : "") : "None")
-            row(facts.releasedWord, facts.info?.latestPublished?.friendlyAgo ?? "Unknown")
+            row(facts.latestLabel, facts.hasRelease ? facts.latestTag + (facts.info?.latestPrerelease == true ? "  (pre-release)" : "") : "None")
+            row(facts.releasedLabel, facts.info?.latestPublished?.friendlyAgo ?? "Unknown")
             row("Last checked", facts.info?.lastChecked?.friendlyAgo ?? "Never", last: true)
         }
         .card(padding: EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
@@ -187,13 +187,13 @@ struct DetailDrawer: View {
     @ViewBuilder private func releases(_ app: SyncApp, _ facts: ReleaseFacts) -> some View {
         if facts.hasRelease {
             HStack {
-                DrawerLabel(facts.notesTitle)
+                DrawerLabel(facts.notesHeader)
                 Spacer()
-                if let page = actions.releasesPage(app) { Button(facts.pageText) { actions.openLink(page) }.buttonStyle(LinkStyle()) }
+                if let page = actions.releasesPage(app) { Button(facts.releasePageText) { actions.openLink(page) }.buttonStyle(LinkStyle()) }
             }
             .padding(.bottom, 8)
             ScrollView {
-                Text(facts.notesBody).font(.system(size: 12.5)).foregroundStyle(Theme.dim).lineSpacing(4).textSelection(.enabled)
+                Text(facts.notesText).font(.system(size: 12.5)).foregroundStyle(Theme.dim).lineSpacing(4).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 14)
             }
             .frame(maxHeight: 260).fixedSize(horizontal: false, vertical: true)

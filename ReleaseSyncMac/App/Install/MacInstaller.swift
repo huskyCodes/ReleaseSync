@@ -495,10 +495,12 @@ final class MacInstaller: @unchecked Sendable {
             let mac = ProcessInfo.processInfo.operatingSystemVersion
             throw InstallError.failed("\(r.title) \(r.tag) needs macOS \(minimum) or later, and this Mac has \(mac.majorVersion).\(mac.minorVersion).")
         }
+        try await checkPlace(final, for: r.key, incoming: plist["CFBundleIdentifier"] as? String)      // before anything is asked about, or closed for, an app that isn't this one
         let old = replaced(by: final, job)
         let assessment = job.settings.verify ? try await assess(staged, checked, replacing: old.last) : checked
         try await settle(assessment, job)
         let reopen = try await close(old, title: r.title, unattended: r.unattended, canReopen: true, ask: job.ask, progress: job.progress, undone: "updated")
+        // the answers may have taken a while
         try await checkPlace(final, for: r.key, incoming: plist["CFBundleIdentifier"] as? String)
         try Task.checkCancellation()
 

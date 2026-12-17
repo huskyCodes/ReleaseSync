@@ -13,7 +13,7 @@ struct AppMenu: View {
         let facts = actions.facts(app), busy = actions.isBusy(app), here = facts.isInstalled && install.canOpen(app)
         if busy { item("Cancel", "xmark") { install.cancel(app) } }
         if !busy, let title = facts.actionText { item(title, "arrow.down.circle") { Task { await actions.installOrUpdate(app) } } }
-        if !busy, here { item(facts.openText, facts.openSymbol) { actions.open(app) } }
+        if !busy, here { item(facts.launchText, facts.openSymbol) { actions.open(app) } }
         if facts.isInstalled { item("Show in Finder", "folder") { actions.showLocation(app) } }
         item("Check for updates", "arrow.clockwise") { Task { await actions.check(app) } }.disabled(actions.checking.contains(app.key))
         if offersDetails { OpenDetailsItem(app: app) }
@@ -31,7 +31,7 @@ struct AppMenu: View {
 
     @ViewBuilder private func manage(_ facts: ReleaseFacts, busy: Bool, here: Bool) -> some View {
         if facts.hasUpdate || facts.isSkipped { item(facts.isSkipped ? "Stop skipping \(facts.latestTag)" : "Skip this version", "forward.end") { Task { await actions.toggleSkip(app) } } }
-        if actions.canReinstall(app) { item(facts.againText, "arrow.triangle.2.circlepath") { actions.askReinstall(app) } }
+        if actions.canReinstall(app) { item(facts.reinstallText, "arrow.triangle.2.circlepath") { actions.askReinstall(app) } }
         if here { item("Move to another folder…", "folder.badge.gearshape") { Task { await actions.move(app) } }.disabled(busy) }
         if facts.hasRelease && facts.installed != facts.latestTag { item("Mark as installed", "checkmark") { Task { await actions.markInstalled(app) } }.disabled(busy) }
         if !here && !app.trackSource { item("Show where it is…", "scope") { Task { await actions.locate(app) } }.disabled(busy) }

@@ -130,7 +130,7 @@ final class AppActionsTests: XCTestCase {
         let m = await rig(installed: nil)
         await m.actions.toggleSource(tool(m))
         XCTAssertTrue(tool(m).trackSource); XCTAssertEqual(m.library.releases["github:fake/tool"]?.latestTag, "main@5397c0a")
-        XCTAssertEqual(m.actions.facts(tool(m)).latestWord, "Latest commit")
+        XCTAssertEqual(m.actions.facts(tool(m)).latestLabel, "Latest commit")
         await m.actions.toggleSource(tool(m))
         XCTAssertFalse(tool(m).trackSource); XCTAssertEqual(m.library.releases["github:fake/tool"]?.latestTag, "v2.0")
     }
@@ -226,7 +226,7 @@ final class ReleasePickTests: XCTestCase {
 
     func testNotesCoverEveryVersionMissed() {
         let behind = facts(installed: "v1")
-        XCTAssertEqual(behind.notesTitle, "WHAT'S NEW SINCE YOUR VERSION"); XCTAssertTrue(behind.notesBody.contains("Notes of v3")); XCTAssertTrue(behind.notesBody.contains("Notes of v2")); XCTAssertFalse(behind.notesBody.contains("Notes of v1"))
-        XCTAssertEqual(facts(installed: "v2").notesTitle, "WHAT'S NEW"); XCTAssertEqual(facts(installed: "v2").notesBody, "Notes of v3")
+        XCTAssertEqual(behind.notesHeader, "WHAT'S NEW SINCE YOUR VERSION"); XCTAssertTrue(behind.notesText.contains("Notes of v3")); XCTAssertTrue(behind.notesText.contains("Notes of v2")); XCTAssertFalse(behind.notesText.contains("Notes of v1"))
+        XCTAssertEqual(facts(installed: "v2").notesHeader, "WHAT'S NEW"); XCTAssertEqual(facts(installed: "v2").notesText, "Notes of v3")
     }
 }

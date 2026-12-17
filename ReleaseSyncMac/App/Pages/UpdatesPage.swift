@@ -109,6 +109,6 @@ private struct UpdateCard: View {
     }
 
     private var about: String {
-        [facts.app.fullName, facts.publishedWords.map { $0.prefix(1).lowercased() + $0.dropFirst() }, facts.macAsset.flatMap { $0.size > 0 ? Fmt.size($0.size) : nil }].compactMap { $0 }.joined(separator: "  ·  ")
+        [facts.app.fullName, facts.publishedLine.map { $0.prefix(1).lowercased() + $0.dropFirst() }, facts.macAsset.flatMap { $0.size > 0 ? Fmt.size($0.size) : nil }].compactMap { $0 }.joined(separator: "  ·  ")
     }
 }

@@ -19,6 +19,7 @@ final class LiveInstallTests: XCTestCase {
         let installer = MacInstaller(paths: InstallPaths(applications: applications, backups: root.appendingPathComponent("Backups"), downloads: root.appendingPathComponent("Downloads")),
                                      store: InstallStore(url: root.appendingPathComponent("installs.json")))
         installer.settings = { InstallerSettings(markDownloaded: false) }
+        installer.trash = { try FileManager.default.removeItem(at: $0) }      // nothing of a test belongs in the person's Trash
         let request = MacInstaller.Request(key: "github:rxhanson/rectangle", repo: "Rectangle", displayName: nil, tag: release.tag, asset: asset, siblings: release.assets, unattended: true)
         let result = try await installer.install(request, progress: { _ in }, ask: { _ in .no })
         let record = try XCTUnwrap(result.record)
@@ -26,6 +27,7 @@ final class LiveInstallTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: record.bundlePath))
         XCTAssertEqual(result.assessment?.signature, .signed)
         XCTAssertEqual(result.assessment?.notarized, true)
-        try await installer.uninstall(record, title: "Rectangle")       // moves the temporary copy to the Trash
+        try await installer.uninstall(record, title: "Rectangle")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: record.bundlePath))
     }
 }

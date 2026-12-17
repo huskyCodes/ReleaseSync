@@ -111,12 +111,12 @@ struct AppCard: View {
     private func idle(_ facts: ReleaseFacts) -> some View {
         HStack(spacing: 8) {
             AppActionButton(app: app, facts: facts)
-            if facts.isInstalled && install.canOpen(app) { Button(facts.openText) { actions.open(app) }.buttonStyle(SoftButtonStyle()).fixedSize() }
+            if facts.isInstalled && install.canOpen(app) { Button(facts.launchText) { actions.open(app) }.buttonStyle(SoftButtonStyle()).fixedSize() }
             if let error = facts.error, !facts.hasRelease {
                 Text(error).font(.faint).foregroundStyle(facts.statusKind == .danger ? Theme.danger : Theme.faint).lineLimit(2).help(error)
             } else {
                 ViewThatFits(in: .horizontal) {
-                    Text(facts.publishedWords ?? "Added \(app.addedAt.friendlyDate)").font(.faint).foregroundStyle(Theme.faint).lineLimit(1)
+                    Text(facts.publishedLine ?? "Added \(app.addedAt.friendlyDate)").font(.faint).foregroundStyle(Theme.faint).lineLimit(1)
                     Color.clear.frame(width: 0, height: 0)      // no room: left out rather than cut short
                 }
             }
@@ -155,7 +155,7 @@ struct AppRow: View {
                     if let p = install.progress(for: app.key) { AppProgressView(app: app, progress: p, showsText: false).frame(width: 130) }
                     else {
                         AppActionButton(app: app, facts: facts, symbol: false)
-                        if facts.isInstalled && install.canOpen(app) { IconButton(symbol: facts.openSymbol, help: facts.openText, size: 28) { actions.open(app) } }
+                        if facts.isInstalled && install.canOpen(app) { IconButton(symbol: facts.openSymbol, help: facts.launchText, size: 28) { actions.open(app) } }
                     }
                     StarButton(app: app)
                     MoreButton(app: app)
